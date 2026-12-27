@@ -70,7 +70,7 @@
     80% { opacity: 1; transform: scale(1.04) rotate(-4deg); } 100% { opacity: 0; transform: scale(.9) rotate(-4deg); } }
   #hint { position: fixed; left: 50%; bottom: calc(var(--sab) + 24%); translate: -50% 0; z-index: 4; font: italic 600 17px var(--body);
     text-align: center; text-shadow: 0 2px 4px #000; pointer-events: none; transition: opacity .3s; width: 86vw; }
-  #mph { position: fixed; right: 12px; top: calc(var(--sat) + 150px); z-index: 4; font: 700 15px var(--body); color: var(--dim); pointer-events: none; text-align: right; white-space: pre; }
+  #mph { position: fixed; left: 12px; top: calc(var(--sat) + 150px); z-index: 4; font: 700 15px var(--body); color: var(--dim); pointer-events: none; text-align: left; white-space: pre; }
 
   /* overlays */
   .ov { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: flex-start;
@@ -1136,23 +1136,24 @@ window.DEGEN_ROSTER = [
 
   // ---- canvas + camera ------------------------------------------------------
   const cv = $('game'), ctx = cv.getContext('2d');
-  let W = 0, H = 0, F = 1, HOR = 0;
+  let W = 0, H = 0, F = 1, HOR = 0, CX = 0, CW = 0, CH = 0; // CW/CH: the whole canvas; W/H/CX can be swapped for the pin camera
   const CAM0 = -3.0, CAM_END = 13.2, CAM_H0 = 1.45, CAM_H1 = 0.95;
   const S = { mode: 'menu', t: 0, camZ: CAM_END - 2, camH: CAM_H1, aimX: 0.22, world: null, display: null, match: null,
     lineup: [], bowler: 0, showT: 0, gag: null, gagNext: 3, bubble: null, hits: [], shake: 0, flash: 0, hitstop: 0, acc: 0, talk: null, result: null, dropT: 0, streak: [], elimSaid: [] };
 
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    W = window.innerWidth; H = window.innerHeight;
+    W = CW = window.innerWidth; H = CH = window.innerHeight;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     F = Math.min(W * 2.3, H * 1.25); HOR = H * 0.3;
+    CX = W > H * 1.1 ? W * 0.3 : W / 2; // on a wide screen the lane sits left and the pin camera takes the right
   }
   function proj(x, y, z) {
     const dz = z - S.camZ;
     if (dz < 0.3) return null;
     const s = F / dz;
-    return { x: W / 2 + x * s, y: HOR + (S.camH - y) * s, s };
+    return { x: CX + x * s, y: HOR + (S.camH - y) * s, s };
   }
   function poly(pts, fill) {
     ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
@@ -1210,7 +1211,7 @@ window.DEGEN_ROSTER = [
           const on = !(S.t % 7 > 6.6 && S.t % 0.2 < 0.1); // the odd buzz
           ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.shadowColor = COL.PINK; ctx.shadowBlur = on ? 16 : 3; ctx.fillStyle = on ? '#ffd6e6' : '#6b3048';
-          ctx.fillText('DEGEN PARK LANES', W / 2, (p0.y + p1.y) / 2); ctx.restore();
+          ctx.fillText('DEGEN PARK LANES', CX, (p0.y + p1.y) / 2); ctx.restore();
         }
       }
     }
@@ -1446,7 +1447,8 @@ window.DEGEN_ROSTER = [
     const bb = S.bubble; if (!bb) return;
     const a = Math.min(1, bb.life * 4, (bb.dur - bb.life) * 4); if (a <= 0) return;
     let pt = null;
-    if (bb.pin !== undefined && S.gag && S.gag.id === bb.pin && !S.world) { const bx = camBox(); pt = { x: bx.x + bx.w * 0.4, y: bx.y - 2 }; }
+    if (bb.pin !== undefined && rackCamOn()) { const pins = S.world ? S.world.pins : (S.display || []); const p = pins.find(q => q.id === bb.pin); if (p) pt = projCam(p.x, C.PIN_H * 1.15, p.z); if (pt) pt.y = Math.max(pt.y, rackCamRect().y + 30); }
+    else if (bb.pin !== undefined && S.gag && S.gag.id === bb.pin && !S.world) { const bx = camBox(); pt = { x: bx.x + bx.w * 0.4, y: bx.y - 2 }; }
     else if (bb.pin !== undefined) { const pins = S.world ? S.world.pins : (S.display || []); const p = pins.find(q => q.id === bb.pin); if (p) pt = proj(p.x, C.PIN_H * 1.3, p.z); }
     else if (bb.at) pt = proj(bb.at.x, 0.7, bb.at.z);
     if (!pt) return;
@@ -1578,7 +1580,6 @@ window.DEGEN_ROSTER = [
     const ball = w ? w.ball : null;
     const threatened = S.mode === 'rolling' && ball && !ball.gutter && !ball.inPit && ball.z > C.HEAD_Z - 4 && (w.firstHitT < 0 || w.t - w.firstHitT < 0.8);
     const items = [];
-    S.hits = [];
     if (S.mode !== 'menu' && S.mode !== 'lobby') propItems(items);
     for (const p of pins) items.push({ z: p.z, f: () => drawPin(p, threatened) });
     const col = S.ballColor || curColor();
@@ -1613,8 +1614,8 @@ window.DEGEN_ROSTER = [
 
   // the curve meter: a strip of paper with a neon needle sweeping across it
   function drawCurveMeter(v) {
-    const bw = Math.min(W * 0.7, 300), bh = 26, x = (W - bw) / 2, y = H * 0.785;
-    ctx.save(); ctx.translate(W / 2, y + bh / 2); ctx.rotate(-0.015); ctx.translate(-W / 2, -(y + bh / 2));
+    const bw = Math.min(W * 0.7, 300), bh = 26, x = CX - bw / 2, y = H * 0.785;
+    ctx.save(); ctx.translate(CX, y + bh / 2); ctx.rotate(-0.015); ctx.translate(-CX, -(y + bh / 2));
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x + 4, y + 5, bw, bh);
     ctx.fillStyle = '#262129'; ctx.fillRect(x, y, bw, bh);
     const g = ctx.createLinearGradient(x, 0, x + bw, 0); g.addColorStop(0, 'rgba(45,226,255,0.55)'); g.addColorStop(0.5, 'rgba(243,234,216,0.08)'); g.addColorStop(1, 'rgba(255,45,120,0.55)');
@@ -1623,13 +1624,13 @@ window.DEGEN_ROSTER = [
     const nx = x + bw / 2 - v * (bw / 2 - 6);
     ctx.fillStyle = COL.GOLD; ctx.shadowColor = COL.GOLD; ctx.shadowBlur = 12; ctx.fillRect(nx - 3, y - 6, 6, bh + 12); ctx.shadowBlur = 0;
     ctx.font = '700 12px "Barlow Condensed", sans-serif'; ctx.fillStyle = COL.CREAM; ctx.textBaseline = 'bottom';
-    ctx.textAlign = 'left'; ctx.fillText('HOOK LEFT', x, y - 8); ctx.textAlign = 'right'; ctx.fillText('HOOK RIGHT', x + bw, y - 8); ctx.textAlign = 'center'; ctx.fillText('STRAIGHT', W / 2, y - 8);
+    ctx.textAlign = 'left'; ctx.fillText('HOOK LEFT', x, y - 8); ctx.textAlign = 'right'; ctx.fillText('HOOK RIGHT', x + bw, y - 8); ctx.textAlign = 'center'; ctx.fillText('STRAIGHT', CX, y - 8);
     ctx.restore();
   }
 
   // the bowler, framed in neon in the corner
   function drawBowler() {
-    if (!S.match || !['aim', 'rolling', 'talk', 'sweep', 'watch', 'sending'].includes(S.mode)) return;
+    if (!S.match || !['talk', 'sweep', 'watch'].includes(S.mode)) return; // while you bowl, you stand on the lane instead
     const p = S.match.players[S.bowler], im = img(p.slug), col = COLORS[S.bowler];
     const size = Math.min(W * 0.26, H * 0.15, 120);
     const mood = S.mode === 'rolling' ? Math.sin(S.t * 40) * 1.5 : Math.sin(S.t * 2.2) * 2;
@@ -1692,13 +1693,76 @@ window.DEGEN_ROSTER = [
   }
 
   function render(dt) {
+    S.hits = [];
     ctx.save();
     if (S.shake > 0.2) ctx.translate((Math.random() - 0.5) * S.shake, (Math.random() - 0.5) * S.shake);
-    drawAlley(); drawObjects(); drawAimGuide();
+    drawAlley(); drawAimMarks(); drawObjects(); drawStandIn(); drawAimGuide();
     ctx.restore();
+    drawRackCam();
     if (grain) { ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.5; ctx.fillStyle = grain; ctx.fillRect(0, 0, W, H); ctx.restore(); }
-    drawPinCam(); drawBubble();
+    if (!rackCamOn()) drawPinCam();
+    drawBubble();
     drawParts(); drawBowler(); drawFilm(dt);
+  }
+
+  // ---- the pin camera: a second, close-up view of the rack, always on while someone bowls ----
+  function rackCamOn() { return ['aim', 'watch', 'sending'].includes(S.mode) || (S.mode === 'rolling' && S.world && S.world.ball.z < 11); } // once the main camera has caught up with the ball it isn't needed
+  function rackCamRect() {
+    if (CW > CH * 1.1) return { x: CW * 0.6, y: 8, w: CW * 0.4 - 10, h: CH - 16 };
+    const w = Math.round(CW * 0.46), top = Math.min(CH * 0.24, 196);
+    return { x: CW - w - 8, y: top, w, h: Math.round(Math.min(w * 1.15, CH * 0.34)) };
+  }
+  function rackCamView() {
+    const r = rackCamRect();
+    return { r, F: Math.min(r.w * 2.1, r.h * 1.7), HOR: r.h * 0.33, camZ: C.HEAD_Z - 2.2, camH: 0.5 };
+  }
+  function withView(v, fn) {
+    const keep = [W, H, F, HOR, CX, S.camZ, S.camH];
+    W = v.r.w; H = v.r.h; F = v.F; HOR = v.HOR; CX = v.r.w / 2; S.camZ = v.camZ; S.camH = v.camH;
+    try { return fn(); } finally { [W, H, F, HOR, CX, S.camZ, S.camH] = keep; }
+  }
+  function drawRackCam() {
+    if (!rackCamOn()) return;
+    const v = rackCamView(), r = v.r, n0 = S.hits.length;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(r.x + 5, r.y + 6, r.w, r.h);
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.translate(r.x, r.y);
+    withView(v, () => { drawAlley(); drawObjects(); });
+    ctx.restore();
+    for (let i = n0; i < S.hits.length; i++) { S.hits[i].x += r.x; S.hits[i].y += r.y; }
+    ctx.save();
+    ctx.strokeStyle = COL.PINK; ctx.lineWidth = 2.5; ctx.shadowColor = COL.PINK; ctx.shadowBlur = 12; ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#9b2c3a'; ctx.fillRect(r.x + 6, r.y + 6, 74, 18);
+    ctx.font = '700 12px "Barlow Condensed", sans-serif'; ctx.fillStyle = '#ffe8f0'; ctx.textBaseline = 'middle';
+    ctx.fillText('\u25cf PIN CAM', r.x + 12, r.y + 15);
+    ctx.restore();
+  }
+  // where a world point lands inside the pin camera, in canvas pixels
+  function projCam(x, y, z) { const v = rackCamView(); const q = withView(v, () => proj(x, y, z)); return q ? { x: q.x + v.r.x, y: q.y + v.r.y, s: q.s } : null; }
+
+  // aim markers: a row of cut-paper notches across the lane; the one under the ball lights up
+  function drawAimMarks() {
+    if (!S.match || !['aim', 'watch', 'sending'].includes(S.mode)) return;
+    const n = 13;
+    for (let i = 0; i < n; i++) {
+      const x = -0.46 + i * (0.92 / (n - 1)), on = Math.abs(x - S.aimX) < 0.04 && S.mode === 'aim';
+      const t = proj(x, 0, 1.25), l = proj(x - 0.022, 0, 1.12), rr = proj(x + 0.022, 0, 1.12); if (!t || !l || !rr) continue;
+      ctx.save(); if (on) { ctx.shadowColor = curColor(); ctx.shadowBlur = 10; }
+      poly([t, rr, l], on ? curColor() : '#3a2a22'); ctx.restore();
+    }
+  }
+  // your bowler, cut out of paper and standing by the ball with a neon glow
+  function drawStandIn() {
+    if (!S.match || !['aim', 'rolling', 'sending'].includes(S.mode)) return;
+    const slug = S.match.players[S.bowler].slug, bk = backOf(slug), im = img(slug); if (!bk) return;
+    const col = curColor(), hgt = Math.min(H * 0.21, 200), wid = hgt * im.naturalWidth / im.naturalHeight;
+    const bx = S.mode === 'aim' ? S.aimX : S.world ? S.world.ball.x : S.aimX, b = proj(bx, 0, 0.25); if (!b) return;
+    const t = S.world ? Math.min(1, S.world.t * 2.2) : 0; // after the throw the bowler drops out of shot
+    const x = b.x + wid * 0.62, y = H + hgt * 0.16 + t * hgt * 0.9 + (S.mode === 'aim' ? Math.sin(S.t * 2.4) * 3 : 0);
+    ctx.save(); ctx.globalAlpha = 1 - t * 0.6; ctx.shadowColor = col; ctx.shadowBlur = 18;
+    ctx.translate(x, y - hgt / 2); ctx.rotate(-0.06 + (S.mode === 'aim' ? Math.sin(S.t * 2.4) * 0.03 : 0.15 * t));
+    ctx.drawImage(im, -wid / 2, -hgt / 2, wid, hgt); ctx.restore();
   }
 
   // ---- sound (all synthesised, no files) ------------------------------------------
