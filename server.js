@@ -1,0 +1,922 @@
+import { S3Client } from 'bun';
+import { createHmac, randomBytes } from 'node:crypto';
+
+/* physics.js */
+/* Lane physics from Rein Check (Dec 25), loosened Dec 26 so pins scatter, hop and topple more. Top-down 2D sim in metres, no DOM.
+   x: left(-)/right(+) across the lane, z: distance from the foul line.
+   Works in the browser (window.ReinPhysics) and in Node (module.exports). */
+(function (root) {
+  'use strict';
+
+  const C = {
+    LANE_HALF: 0.532,   // 41.5 in lane
+    GUTTER_OUT: 0.75,   // outer wall of the gutters / kickbacks
+    HEAD_Z: 18.29,      // 60 ft to the head pin
+    PIN_SP: 0.3048,     // 12 in between pin centres
+    ROW: 0.264,         // row depth (sqrt(3)/2 * 12 in)
+    PIT_Z: 19.45,       // past this, pins and ball drop into the pit
+    KICK_Z: 16.6,       // kickback walls start here
+    BALL_R: 0.108,
+    PIN_R: 0.061,       // standing pin, belly radius
+    DOWN_R: 0.078,      // a lying pin sweeps a wider path
+    BALL_M: 7.0,
+    PIN_M: 1.55,
+    PIN_H: 0.381,
+    HOOK: 1.45,         // lateral accel (m/s^2) at full spin on dry boards
+    OIL_START: 7.5,
+    OIL_END: 13.0,
+    FALL_DV: 0.32,      // a standing pin hit harder than this goes down
+    WOBBLE_DV: 0.04,    // below FALL_DV but above this, it teeters
+    JITTER: 0.22,       // radians of chaos on every contact normal
+    REST: 0.72,         // bounciness of every collision
+    FR_UP: 9,           // how fast a nudged standing pin stops
+    FR_DOWN: 1.7,       // how fast a fallen pin stops sliding
+    KICK_REST: 0.7,     // bounce off the kickback walls
+    POP: 0.75,          // how high a knocked pin jumps (per unit of hit)
+    POP_MAX: 4.6,
+    SPIN: 34,           // how fast a knocked pin spins
+    NUDGE: 0.35,          // share of a light hit a standing pin keeps (0 = it doesn't budge)
+    TILT_RATE: 6,       // how fast a pin tips over
+    DT: 1 / 240,
+    MAX_T: 9,
+    DODGE_CHANCE: 0.22,  // share of throws where one pin sidesteps the ball
+    SHOW_LOOP: 60,      // seconds in the sideshow's clock
+  };
+
+  const SPOTS = [];
+  for (let r = 0; r < 4; r++) {
+    for (let i = 0; i <= r; i++) SPOTS.push({ x: (i - r / 2) * C.PIN_SP, z: C.HEAD_Z + r * C.ROW });
+  }
+  // Pins that touch in the rack (used for split detection)
+  const NEIGHBORS = SPOTS.map((a, i) => SPOTS.map((b, j) => j).filter(j => j !== i &&
+    Math.hypot(SPOTS[j].x - a.x, SPOTS[j].z - a.z) < C.PIN_SP * 1.1));
+
+  function smooth(a, b, x) {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+
+  /* thr: { x, speed (m/s), angle (rad, + = right), spin (-1..1, + hooks left), hookMul } */
+  function createRoll(standing, thr, rand) {
+    rand = rand || Math.random;
+    const pins = [];
+    for (let i = 0; i < 10; i++) {
+      if (!standing[i]) continue;
+      pins.push({ id: i, x: SPOTS[i].x, z: SPOTS[i].z, vx: 0, vz: 0, y: 0, vy: 0,
+        down: false, gone: false, tilt: 0, tiltDir: rand() < 0.5 ? -1 : 1, spinA: 0, spinV: 0,
+        wob: 0, teeter: -1, teeterFall: false, alpha: 1 });
+    }
+    const ball = { x: thr.x, z: 0.25, vx: thr.speed * Math.sin(thr.angle), vz: thr.speed * Math.cos(thr.angle),
+      spin: thr.spin, hookMul: thr.hookMul || 1, gutter: false, inPit: false, roll: 0, y: C.BALL_R };
+    // now and then one pin gets nervous and steps out of the way (seeded, so online replays match)
+    let dodge = null;
+    if (pins.length > 1 && rand() < C.DODGE_CHANCE) {
+      const p = pins[Math.floor(rand() * pins.length)];
+      dodge = { id: p.id, left: 0.26, dir: 0, fired: false, trig: C.HEAD_Z - 2.4 - rand() * 1.2 };
+    }
+    const T0 = (Number(thr.phase) || 0) * C.SHOW_LOOP;
+    return { pins, ball, t: 0, firstHitT: -1, events: [], rand, done: false, quietT: 0, dodge, T0, propHits: [], propT: {}, propAt: {} };
+  }
+
+  /* The sideshow: things off the lane you can hit with the ball if you aim and time it right.
+     They never touch the pins or the score, only the side-hustle tally. Their spot is a pure function of time,
+     so the thrower's clock (thr.phase) is all an online replay needs. */
+  const PROPS = [
+    { id: 'collector', pts: 3 }, // walks across the front of the lane with a briefcase
+    { id: 'drunk', pts: 2 },     // passed out in the right gutter, now and then sits up on the ledge
+    { id: 'rat', pts: 1 },       // runs up and down the left gutter
+  ];
+  const tri = u => { u = u - Math.floor(u); return u < 0.5 ? u * 2 : 2 - u * 2; };
+  const ease = u => u * u * (3 - 2 * u);
+  function propState(id, T) {
+    if (id === 'collector') { const u = tri(T / 5.2); return { x: -0.98 + 1.96 * ease(u), z: 6.2, on: true, dir: (T / 5.2) % 1 < 0.5 ? 1 : -1 }; }
+    if (id === 'rat') { // dashes between two drains in the left gutter, then hides
+      const u = (T / 12 + 0.1) % 1, A = 5.2, B = 13.4;
+      if (u < 0.36) return { x: -0.64, z: A + (B - A) * ease(u / 0.36), on: true, dir: 1 };
+      if (u < 0.5) return { x: -0.64, z: B, on: false, dir: 1 };
+      if (u < 0.86) return { x: -0.64, z: B + (A - B) * ease((u - 0.5) / 0.36), on: true, dir: -1 };
+      return { x: -0.64, z: A, on: false, dir: -1 };
+    }
+    if (id === 'drunk') { const u = (T / 7) % 1; return { x: 0.64, z: 10.8, on: u < 0.58, up: u < 0.58 ? 0 : Math.min(1, (u - 0.58) / 0.06) * Math.min(1, (1 - u) / 0.06) }; }
+    return null;
+  }
+  function checkProps(w) {
+    const b = w.ball; if (b.inPit) return;
+    const T = w.T0 + w.t;
+    for (const pr of PROPS) {
+      if (w.propT[pr.id] !== undefined) continue;
+      const s = propState(pr.id, T); let hit = false;
+      if (pr.id === 'collector') hit = Math.abs(b.z - s.z) < 0.16 && Math.abs(b.x - s.x) < 0.17;
+      else if (pr.id === 'rat') hit = s.on && b.gutter && b.x < 0 && Math.abs(b.z - s.z) < 0.22;
+      else if (pr.id === 'drunk') hit = s.on && b.gutter && b.x > 0 && Math.abs(b.z - s.z) < 0.42;
+      if (hit) {
+        w.propT[pr.id] = w.t; w.propAt[pr.id] = { x: s.x, z: s.z }; w.propHits.push(pr.id);
+        w.events.push({ type: 'prop', id: pr.id, pts: pr.pts, x: s.x, z: s.z });
+      }
+    }
+  }
+  function propPoints(ids) { return (ids || []).reduce((a, id) => a + ((PROPS.find(p => p.id === id) || {}).pts || 0), 0); }
+
+  function updDodge(w, dt) {
+    const d = w.dodge, b = w.ball; if (!d || d.left <= 0) return;
+    const p = w.pins.find(q => q.id === d.id);
+    if (!p || p.down || p.gone || p.vx !== 0 || p.vz !== 0 || w.firstHitT >= 0 && !d.fired) { d.left = 0; return; }
+    if (!d.fired) {
+      if (b.inPit || b.gutter || b.z < d.trig) return;
+      d.fired = true;
+      d.dir = Math.abs(p.x - b.x) < 0.02 ? (w.rand() < 0.5 ? -1 : 1) : Math.sign(p.x - b.x);
+      w.events.push({ type: 'dodge', id: p.id, x: p.x, z: p.z });
+    }
+    const v = 0.36, nx = p.x + d.dir * v * Math.min(dt, d.left);
+    d.left -= dt;
+    if (Math.abs(nx) < C.LANE_HALF - 0.08) p.x = nx; else d.left = 0;
+    p.dodgeT = (p.dodgeT || 0) + dt;
+  }
+
+  function knock(w, p, dv) {
+    if (p.down) return;
+    p.down = true;
+    p.teeter = -1;
+    p.vy = Math.min(C.POP_MAX, dv * C.POP) * (0.45 + w.rand() * 0.8);
+    p.spinV = (w.rand() - 0.5) * C.SPIN * Math.min(1, dv / 3);
+    p.tiltDir = p.vx < -0.05 ? -1 : p.vx > 0.05 ? 1 : (w.rand() < 0.5 ? -1 : 1);
+    w.events.push({ type: 'fall', id: p.id, s: dv, x: p.x, z: p.z });
+  }
+
+  function radius(p) { return p.down ? C.DOWN_R : C.PIN_R; }
+
+  // Impulse collision between two discs. Returns impulse magnitude.
+  function collide(w, a, ra, ma, b, rb, mb) {
+    const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz, R = ra + rb;
+    if (d2 >= R * R || d2 === 0) return 0;
+    const d = Math.sqrt(d2);
+    let nx = dx / d, nz = dz / d;
+    const ia = 1 / ma, ib = 1 / mb, pen = R - d;
+    a.x -= nx * pen * ia / (ia + ib); a.z -= nz * pen * ia / (ia + ib);
+    b.x += nx * pen * ib / (ia + ib); b.z += nz * pen * ib / (ia + ib);
+    const j = (w.rand() - 0.5) * C.JITTER, cs = Math.cos(j), sn = Math.sin(j);
+    const jx = nx * cs - nz * sn, jz = nx * sn + nz * cs;
+    nx = jx; nz = jz;
+    const vn = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+    if (vn >= 0) return 0;
+    const J = -(1 + C.REST) * vn / (ia + ib);
+    a.vx -= J * ia * nx; a.vz -= J * ia * nz;
+    b.vx += J * ib * nx; b.vz += J * ib * nz;
+    return J;
+  }
+
+  // A standing pin either falls, teeters, or absorbs the touch.
+  function resolvePinHit(w, p, J, prevVx, prevVz) {
+    if (p.down) return;
+    const dv = J / C.PIN_M;
+    if (dv >= C.FALL_DV) { knock(w, p, dv); return; }
+    p.vx = prevVx + (p.vx - prevVx) * C.NUDGE; p.vz = prevVz + (p.vz - prevVz) * C.NUDGE;
+    if (dv >= C.WOBBLE_DV) {
+      p.wob = 1;
+      if (p.teeter < 0) {
+        p.teeter = 0.55 + w.rand() * 0.5;
+        p.teeterFall = w.rand() < (dv - C.WOBBLE_DV) / (C.FALL_DV - C.WOBBLE_DV) * 0.8;
+        w.events.push({ type: 'teeter', id: p.id });
+      }
+    }
+  }
+
+  function step(w, dt) {
+    const b = w.ball;
+    w.t += dt;
+    if (!b.inPit) {
+      if (!b.gutter) {
+        const f = smooth(C.OIL_START, C.OIL_END, b.z);
+        b.vx += -b.spin * C.HOOK * b.hookMul * f * dt;
+        if (Math.abs(b.x) > C.LANE_HALF + 0.01 && b.z < C.PIT_Z && w.firstHitT < 0) {
+          b.gutter = true;
+          w.events.push({ type: 'gutter' });
+        } else if (Math.abs(b.x) > C.GUTTER_OUT - C.BALL_R) {
+          b.x = Math.sign(b.x) * (C.GUTTER_OUT - C.BALL_R);
+          b.vx = -b.vx * 0.4;
+        }
+      } else {
+        const side = b.x < 0 ? -1 : 1;
+        b.x += (side * 0.64 - b.x) * Math.min(1, dt * 14);
+        b.vx = 0;
+      }
+      b.vz *= 1 - 0.015 * dt;
+      b.x += b.vx * dt; b.z += b.vz * dt;
+      b.roll += Math.hypot(b.vx, b.vz) * dt / C.BALL_R;
+      if (b.z > C.PIT_Z + 0.2) { b.inPit = true; w.events.push({ type: 'pit' }); }
+    }
+
+    checkProps(w);
+    updDodge(w, dt);
+    const pins = w.pins;
+    for (const p of pins) {
+      if (p.gone) continue;
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      if (p.y > 0 || p.vy !== 0) {
+        p.vy -= 9.8 * dt; p.y += p.vy * dt;
+        if (p.y < 0) {
+          p.y = 0;
+          if (p.vy < -1.2) { w.events.push({ type: 'clunk', s: -p.vy, id: p.id }); p.vy = -p.vy * 0.28; }
+          else p.vy = 0;
+        }
+      }
+      const fr = p.y > 0.02 ? 0.25 : (p.down ? C.FR_DOWN : C.FR_UP);
+      const k = Math.exp(-fr * dt);
+      p.vx *= k; p.vz *= k;
+      if (p.down) {
+        p.tilt = Math.min(1, p.tilt + dt * C.TILT_RATE);
+        p.spinA += p.spinV * dt;
+        p.spinV *= Math.exp(-1.6 * dt);
+      }
+      if (p.wob > 0) p.wob = Math.max(0, p.wob - dt * 1.3);
+      if (p.teeter >= 0) {
+        p.teeter -= dt;
+        if (p.teeter < 0) { p.teeter = -1; if (p.teeterFall) knock(w, p, 0.3); }
+      }
+      if (p.z > C.KICK_Z && Math.abs(p.x) > C.GUTTER_OUT - radius(p)) {
+        p.x = Math.sign(p.x) * (C.GUTTER_OUT - radius(p));
+        if (Math.abs(p.vx) > 0.3) w.events.push({ type: 'kick', s: Math.abs(p.vx), id: p.id });
+        p.vx = -p.vx * C.KICK_REST;
+      }
+      if (!p.down && Math.abs(p.x) > C.LANE_HALF + 0.03) knock(w, p, 0.3);
+      if (p.z > C.PIT_Z) { p.gone = true; if (!p.down) knock(w, p, 0.3); }
+      if (p.z < C.HEAD_Z - 3) { p.gone = true; if (!p.down) knock(w, p, 0.3); }
+    }
+
+    // ball vs pins
+    if (!b.inPit && !b.gutter) {
+      for (const p of pins) {
+        if (p.gone || p.y > 0.3) continue;
+        const pvx = p.vx, pvz = p.vz;
+        const J = collide(w, b, C.BALL_R, C.BALL_M, p, radius(p), C.PIN_M);
+        if (J > 0) {
+          if (w.firstHitT < 0) { w.firstHitT = w.t; w.events.push({ type: 'first', s: J / C.PIN_M, x: p.x, z: p.z }); }
+          w.events.push({ type: 'hit', s: J / C.PIN_M, id: p.id, x: p.x, z: p.z, ball: true });
+          resolvePinHit(w, p, J, pvx, pvz);
+        }
+      }
+    }
+    // pin vs pin
+    for (let i = 0; i < pins.length; i++) {
+      const a = pins[i];
+      if (a.gone || a.y > 0.3) continue;
+      for (let j = i + 1; j < pins.length; j++) {
+        const c = pins[j];
+        if (c.gone || c.y > 0.3) continue;
+        if (!a.down && !c.down && a.vx === 0 && a.vz === 0 && c.vx === 0 && c.vz === 0) continue;
+        const avx = a.vx, avz = a.vz, cvx = c.vx, cvz = c.vz;
+        const J = collide(w, a, radius(a), C.PIN_M, c, radius(c), C.PIN_M);
+        if (J > 0) {
+          w.events.push({ type: 'hit', s: J / C.PIN_M, id: c.id, x: c.x, z: c.z });
+          resolvePinHit(w, a, J, avx, avz);
+          resolvePinHit(w, c, J, cvx, cvz);
+        }
+      }
+    }
+
+    // settle detection
+    let moving = !b.inPit && !b.gutter ? true : (!b.inPit && b.gutter);
+    for (const p of pins) {
+      if (p.gone) continue;
+      if (Math.hypot(p.vx, p.vz) > 0.05 || p.y > 0 || p.teeter >= 0) { moving = true; break; }
+    }
+    if (!moving) w.quietT += dt; else w.quietT = 0;
+    const sinceHit = w.firstHitT < 0 ? 99 : w.t - w.firstHitT;
+    if ((w.quietT > 0.35 && sinceHit > 1.1) || w.t > C.MAX_T) w.done = true;
+  }
+
+  function run(w, seconds) {
+    const n = Math.round(seconds / C.DT);
+    for (let i = 0; i < n && !w.done; i++) step(w, C.DT);
+    return w;
+  }
+
+  function knockedIds(w) {
+    return w.pins.filter(p => p.down || p.gone).map(p => p.id);
+  }
+
+  function simulate(standing, thr, rand) {
+    const w = createRoll(standing, thr, rand);
+    while (!w.done) step(w, C.DT);
+    return { knocked: knockedIds(w), gutter: w.ball.gutter, props: w.propHits.slice(), side: propPoints(w.propHits), w };
+  }
+
+  const api = { C, SPOTS, NEIGHBORS, PROPS, propState, propPoints, createRoll, step, run, knockedIds, simulate };
+  if (false) module.exports = api;
+  else root.ReinPhysics = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* logic.js */
+/* Scoring, frame flow and roll classification, reused from Rein Check (Dec 25). No DOM.
+   Only the end-of-game titles changed. */
+(function (root) {
+  'use strict';
+
+  // Pins that touch in a full rack (index 0 = pin 1 ... 9 = pin 10)
+  const ADJ = [
+    [1, 2], [0, 2, 3, 4], [0, 1, 4, 5], [1, 4, 6, 7], [1, 2, 3, 5, 7, 8],
+    [2, 4, 8, 9], [3, 7], [3, 4, 6, 8], [4, 5, 7, 9], [5, 8],
+  ];
+
+  /* Standard ten-pin scoring. rolls = pins per ball, in order.
+     Returns { frames: [{ marks: [..], total: number|null }], total } */
+  function scoreGame(rolls) {
+    const frames = [];
+    let i = 0, run = 0;
+    for (let f = 0; f < 10; f++) {
+      const fr = { marks: [], total: null };
+      if (f < 9) {
+        const a = rolls[i];
+        if (a === undefined) { frames.push(fr); continue; }
+        if (a === 10) {
+          fr.marks = ['X'];
+          const b1 = rolls[i + 1], b2 = rolls[i + 2];
+          if (b1 !== undefined && b2 !== undefined) { run += 10 + b1 + b2; fr.total = run; }
+          i += 1;
+        } else {
+          const b = rolls[i + 1];
+          fr.marks = [a === 0 ? '-' : String(a)];
+          if (b !== undefined) {
+            fr.marks.push(a + b === 10 ? '/' : b === 0 ? '-' : String(b));
+            if (a + b === 10) {
+              const c = rolls[i + 2];
+              if (c !== undefined) { run += 10 + c; fr.total = run; }
+            } else { run += a + b; fr.total = run; }
+          }
+          i += 2;
+        }
+      } else {
+        const t = rolls.slice(i, i + 3);
+        let rackLeft = 10;
+        t.forEach((n, k) => {
+          let m;
+          if (n === 10 && rackLeft === 10) m = 'X';
+          else if (n === rackLeft && k > 0 && rackLeft < 10) m = '/';
+          else m = n === 0 ? '-' : String(n);
+          fr.marks.push(m);
+          rackLeft = rackLeft - n === 0 ? 10 : rackLeft - n;
+        });
+        const done = t.length === 3 || (t.length === 2 && t[0] + t[1] < 10);
+        if (done) { run += t.reduce((s, n) => s + n, 0); fr.total = run; }
+      }
+      frames.push(fr);
+    }
+    const last = frames.filter(fr => fr.total !== null).pop();
+    return { frames, total: last ? last.total : 0 };
+  }
+
+  function newGame() {
+    return { frame: 0, rolls: [], frameRolls: Array.from({ length: 10 }, () => []),
+      standing: Array(10).fill(true), over: false };
+  }
+
+  function standingCount(st) { return st.reduce((s, v) => s + (v ? 1 : 0), 0); }
+
+  // True when the head pin is down and the pins left form 2+ separate groups.
+  function isSplit(st) {
+    if (st[0]) return false;
+    const left = [];
+    for (let i = 0; i < 10; i++) if (st[i]) left.push(i);
+    if (left.length < 2) return false;
+    const seen = new Set([left[0]]), q = [left[0]];
+    while (q.length) {
+      const p = q.pop();
+      for (const n of ADJ[p]) if (st[n] && !seen.has(n)) { seen.add(n); q.push(n); }
+    }
+    return seen.size < left.length;
+  }
+
+  /* Apply one ball. knocked = array of pin indices that went down this ball.
+     Returns what happened so the game can react. Mutates g. */
+  function recordRoll(g, knocked, opts) {
+    opts = opts || {};
+    if (g.over) throw new Error('game over');
+    const before = standingCount(g.standing);
+    const fullRack = before === 10;
+    knocked.forEach(i => { g.standing[i] = false; });
+    const after = standingCount(g.standing);
+    const n = before - after;
+    const fr = g.frameRolls[g.frame];
+    fr.push(n);
+    g.rolls.push(n);
+    const ballInFrame = fr.length;
+    const frameNo = g.frame;
+
+    let kind;
+    if (fullRack && n === 10) kind = 'strike';
+    else if (!fullRack && after === 0) kind = 'spare';
+    else if (opts.gutter && n === 0) kind = 'gutter';
+    else if (fullRack && isSplit(g.standing)) kind = 'split';
+    else if (n === 0) kind = 'miss';
+    else if (fullRack && n === 9) kind = 'nine';
+    else if (fullRack && n <= 3) kind = 'few';
+    else if (fullRack) kind = 'some';
+    else kind = 'open';
+
+    let frameEnd = false, rerack = false;
+    if (g.frame < 9) {
+      if (ballInFrame === 1 && n === 10) frameEnd = true;
+      else if (ballInFrame === 2) frameEnd = true;
+    } else {
+      if (ballInFrame === 1) rerack = after === 0;
+      else if (ballInFrame === 2) {
+        if (fr[0] === 10 || fr[0] + fr[1] === 10) rerack = after === 0;
+        else frameEnd = true;
+      } else frameEnd = true;
+    }
+    if (rerack) g.standing = Array(10).fill(true);
+    if (frameEnd) {
+      g.frame += 1;
+      g.standing = Array(10).fill(true);
+      if (g.frame === 10) g.over = true;
+    }
+    return { n, kind, frameEnd, rerack, over: g.over, frame: frameNo, ball: ballInFrame,
+      leave: g.standing.slice() };
+  }
+
+  const TITLES = [
+    [300, 'Perfect Game. Suspiciously.'],
+    [250, 'Whale of the Lanes'],
+    [200, 'High Roller'],
+    [150, 'Regular at the Rail'],
+    [100, 'Break-Even Bowler'],
+    [60, 'Busted'],
+    [0, 'The House Always Wins'],
+  ];
+  function titleFor(score) {
+    for (const [min, t] of TITLES) if (score >= min) return t;
+    return TITLES[TITLES.length - 1][1];
+  }
+
+  const api = { scoreGame, newGame, recordRoll, isSplit, standingCount, titleFor, ADJ };
+  if (false) module.exports = api;
+  else root.ReinLogic = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* match.js */
+/* Degen Park Lanes - 2 to 4 players taking turns on one device. No DOM.
+   Each player bowls a whole frame, then the next player is up. Ties share the win. */
+(function (root) {
+  'use strict';
+  const L = root.ReinLogic;
+
+  function createMatch(players) {
+    if (!Array.isArray(players) || players.length < 1 || players.length > 4) throw new Error('1 to 4 players');
+    return {
+      players: players.map(p => ({ slug: p.slug, name: p.name, game: L.newGame(), strikes: 0, spares: 0, gutters: 0 })),
+      cur: 0, over: false, balls: 0,
+    };
+  }
+
+  function current(m) { return m.players[m.cur]; }
+
+  function total(p) { return L.scoreGame(p.game.rolls).total; }
+
+  // Best score still reachable if every ball from here is a strike.
+  function maxPossible(p) {
+    const g = JSON.parse(JSON.stringify(p.game));
+    let guard = 0;
+    while (!g.over && guard++ < 30) L.recordRoll(g, g.standing.map((v, i) => v ? i : -1).filter(i => i >= 0));
+    return L.scoreGame(g.rolls).total;
+  }
+
+  /* Apply one ball for the player who is up. Returns the roll result plus who bowls next. */
+  function recordBall(m, knocked, opts) {
+    if (m.over) throw new Error('match over');
+    const idx = m.cur, p = m.players[idx];
+    const res = L.recordRoll(p.game, knocked, opts);
+    m.balls++;
+    if (res.kind === 'strike') p.strikes++;
+    else if (res.kind === 'spare') p.spares++;
+    else if (res.kind === 'gutter') p.gutters++;
+    let turnEnd = false;
+    if (res.frameEnd) {
+      turnEnd = true;
+      if (m.players.every(q => q.game.over)) m.over = true;
+      else {
+        // next player in order who still has frames to bowl
+        let n = idx;
+        do { n = (n + 1) % m.players.length; } while (m.players[n].game.over);
+        m.cur = n;
+      }
+    }
+    return Object.assign({}, res, { player: idx, turnEnd, matchOver: m.over, next: m.over ? -1 : m.cur });
+  }
+
+  /* Players sorted by score, best first. Equal totals share a rank. */
+  function standings(m) {
+    const rows = m.players.map((p, i) => ({ idx: i, name: p.name, slug: p.slug, total: total(p),
+      frame: Math.min(10, p.game.frame + 1), max: maxPossible(p), over: p.game.over }));
+    rows.sort((a, b) => b.total - a.total || a.idx - b.idx);
+    rows.forEach((r, k) => { r.rank = k > 0 && rows[k - 1].total === r.total ? rows[k - 1].rank : k + 1; });
+    return rows;
+  }
+
+  function winners(m) {
+    const s = standings(m);
+    return s.filter(r => r.total === s[0].total);
+  }
+
+  // A player who can no longer catch the leader, even with strikes the rest of the way.
+  function eliminated(m, idx) {
+    const s = standings(m), me = s.find(r => r.idx === idx);
+    return s.some(r => r.idx !== idx && r.total > me.max);
+  }
+
+  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated };
+  if (false) module.exports = api;
+  else root.DegenMatch = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* lines.js */
+/* Degen Park Lanes - trash talk. {name} is the bowler who just threw.
+   HECKLE lines come from an opponent who is waiting. SELF lines are the bowler's own excuse. */
+(function (root) {
+  'use strict';
+  const HECKLE = {
+    strike: ['Lucky. Somebody check the seed on that.', 'Strike? Provably suspicious.', 'Enjoy it. It\'s downhill from here, {name}.',
+      'That\'s the most effort {name} has put into anything all year.', 'Fine. Nice. I hate it.', 'Somebody audit {name}. Today.'],
+    gutter: ['Gutter. The only line {name} can stay on.', 'House edge on that throw: one hundred percent.',
+      'The gutter thanks you for your continued support.', 'Bold. Wrong, but bold.', 'Even the bonus terms have better odds than that.',
+      'That ball had a better exit plan than {name} ever did.'],
+    split: ['A split. Like your bankroll.', 'Two pins, zero chance.', 'Pick one, {name}. You\'ll miss both.', 'That gap is wider than your last losing streak.'],
+    few: ['That\'s not a throw, that\'s a minimum bet.', 'The pins felt nothing. Same as me watching this.', 'Min bet energy, {name}.'],
+    some: ['Half a job. Very on brand.', 'Partial payout. Don\'t spend it all at once.', 'Some pins. Some dignity. Not much of either.'],
+    nine: ['Nine. Close, like a pending withdrawal.', 'One pin left and it\'s staring at you, {name}.', 'That last pin is the house. It doesn\'t fold.'],
+    spare: ['A spare. Congrats on breaking even.', 'Cleaned up your own mess. Growth, {name}.', 'Spare. The participation trophy of bowling.'],
+    miss: ['Zero. A clean, round, perfect zero.', 'Missed everything. Impressive, in a sad way.', 'The pins are embarrassed for you, {name}.'],
+    open: ['Left one up. Leaving money on the table, as usual.', 'Open frame. Open wound.', 'Close isn\'t a score, {name}.'],
+  };
+  const SELF = {
+    strike: ['Skill. Don\'t look it up.', 'Variance finally paid me back.', 'Screenshot that. Frame it. Pin it.', 'That\'s what peak degen looks like.'],
+    gutter: ['The lane is rigged.', 'That was a test throw.', 'I meant that. It\'s for content.', 'Chat, that didn\'t happen.'],
+    split: ['I\'ve been in worse spots. Mostly at 3am.', 'Two pins. Easy. Probably. Maybe.'],
+    few: ['Warming up. Like my wallet before payday.', 'I\'m pacing myself.'],
+    some: ['Half a revenge is still revenge.', 'That counts. Mostly.'],
+    nine: ['One more. Always one more.', 'That last pin owes me money.'],
+    spare: ['Break even is still even.', 'Recovered. Like a real one.'],
+    miss: ['Nobody saw that. Right?', 'The ball slipped. So did my will to live.'],
+    open: ['Close enough. Not according to the scoreboard, but still.', 'I\'ll get it back next frame. Famous last words.'],
+  };
+  const HANDOFF = ['Your turn. Try not to embarrass the park.', 'Step up. The lane forgets. The group chat doesn\'t.',
+    'Up next. No refunds.', 'Bowl responsibly. Or don\'t. It\'s your score.', 'The pins have been reset. Your reputation hasn\'t.',
+    'Deep breath. Nobody is judging. Everybody is judging.'];
+  const LEAD = ['{name} takes the lead. Somebody check the seed.', 'New leader: {name}. Enjoy the view while it lasts.'];
+  const ELIM = ['{name} can\'t catch the leader now. Bowling for vibes from here.', 'Mathematically, {name} is done. Emotionally, also done.'];
+  const TURKEY = ['Three strikes in a row. {name} is a turkey and we\'re all dinner.'];
+  const WIN = ['Winner winner, no dinner. The snack bar closed at nine.', 'Collect your winnings: absolutely nothing. Congrats.',
+    'Champion of Degen Park Lanes. Tell nobody. They won\'t care.'];
+  const TIE = ['A tie. Nobody wins. Very on brand for this group.', 'Dead heat. Split the pot. There is no pot.'];
+
+  // the pins talk back while you line up. {name} is the bowler.
+  const TAUNT = ['Throw it already, {name}. My liver is failing faster than you are.', 'Aim for me. Please. I want to feel something.',
+    'Your form looks like a rug pull in slow motion.', 'I have been hit by worse. Mostly by my own decisions.',
+    'Everyone here bet the under on you, {name}. Even me.', 'Nice grip. Hold your money like that and you\'d still be broke.',
+    'Hurry up. I have a parole hearing at five.', 'Even the house feels bad for you.', 'Every throw you make is a cry for help, {name}.',
+    'You bowl like you deposit. Fast and without thinking.', 'Gutter is that way. You know the route.', 'I\'m not scared. I\'m just tired.',
+    'My ex hit harder than that. Emotionally.', 'Bowl, {name}. Your kids are watching. No wait, they left.',
+    'I\'ll fall over if you ask nicely. Kidding. Eat shit.', 'This lane has seen things. You are the worst of them.',
+    'I\'ve been standing here since 2019. Put me out of my misery.', 'Smell that? That\'s your score.',
+    'Swing harder, {name}. Your therapist needs the business.', 'If you miss me I\'m telling the group chat.'];
+  const MOON = ['Kiss it, {name}.', 'Aim here. Bullseye.', 'This is the only crack you\'ll find tonight.', 'Full moon. Bad luck for you.'];
+  const POKE = ['Don\'t touch me. I bruise like a bad bet.', 'Hands off, {name}. Buy a pin first.', 'Poke me again and I\'m calling my lawyer. He\'s also a pin.',
+    'That\'s assault. Also, cold hands.', 'Ow. Do it again, but with the ball.'];
+  const STAND = ['Still standing. Unlike your credit score.', 'Missed me. Story of your life.', 'Nice try. Wasn\'t, but nice.',
+    'Still here. Still judging.', 'Not even a scratch, {name}.'];
+  const DODGE = ['Nope.', 'Not today.', 'Nah.', 'I have kids.', 'Hard pass.', 'Lol no.'];
+  // the sideshow: what the bench says when you hit something that isn't a pin
+  const PROP = {
+    collector: ['{name} flattened the debt collector. The debt is still due.', 'Took out the collector. That\'s not how repayment works, {name}.',
+      'The collector is down. The briefcase is fine. Your debt is also fine. Still owed.'],
+    drunk: ['{name} ran over the drunk. Didn\'t even wake up.', 'The drunk felt that. Tomorrow, probably.', 'Hit the drunk in the gutter. Honestly, same.'],
+    rat: ['{name} can\'t hit pins but murders wildlife.', 'Gutter ball, but the rat didn\'t make it. Net positive.', 'Rest in peace, gutter rat. You owed nobody.'],
+  };
+  const PROP_POKE = {
+    collector: ['Touch me again and that\'s another twenty percent.', 'I\'m working. You owe me forty bucks.', 'Interest is compounding, {name}.'],
+    drunk: ['Five more minutes.', 'Am I winning?', 'Who moved the bar?', 'I\'m not drunk, I\'m bowling.'],
+    rat: ['Squeak. That means pay me.', 'Squeak.', 'I live here. You\'re the pest.'],
+  };
+
+  function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
+  function fill(s, name) { return s.split('{name}').join(name); }
+  const api = {
+    heckle: (kind, name) => fill(pick(HECKLE[kind] || HECKLE.open), name),
+    self: kind => pick(SELF[kind] || SELF.open),
+    handoff: () => pick(HANDOFF),
+    lead: name => fill(pick(LEAD), name),
+    elim: name => fill(pick(ELIM), name),
+    turkey: name => fill(pick(TURKEY), name),
+    win: () => pick(WIN), tie: () => pick(TIE),
+    taunt: name => fill(pick(TAUNT), name), moon: name => fill(pick(MOON), name), poke: name => fill(pick(POKE), name),
+    stand: name => fill(pick(STAND), name), dodge: () => pick(DODGE),
+    prop: (id, name) => fill(pick(PROP[id] || PROP.rat), name),
+    propPoke: (id, name) => fill(pick(PROP_POKE[id] || PROP_POKE.rat), name),
+    HECKLE, SELF, TAUNT, PROP,
+  };
+  if (false) module.exports = api;
+  else root.DegenLines = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* ===== Degen Park Lanes online server (Railway Function, Bun) =====
+   The game modules above this line (physics, logic, match, lines) are pasted in by build-server.py.
+   Env: BOT_TOKEN, WEBHOOK_SECRET, PUBLIC_URL (https://...), APP_LINK (https://t.me/<bot>/<app>),
+        ALLOW_GUEST=1 (testing only), S3/AWS bucket variables, or STORE_DIR for local disk. */
+
+const P = globalThis.ReinPhysics, L = globalThis.ReinLogic, M = globalThis.DegenMatch, T = globalThis.DegenLines;
+const env = Bun.env;
+const BOT = env.BOT_TOKEN || '';
+const SECRET = env.WEBHOOK_SECRET || '';
+const PUBLIC_URL = (env.PUBLIC_URL || '').replace(/\/$/, '');
+const APP_LINK = (env.APP_LINK || '').replace(/\/$/, '');
+const GUEST = env.ALLOW_GUEST === '1';
+const AFK_MS = 75000;
+const ROSTER_SLUGS = new Set((env.ROSTER || '').split(',').filter(Boolean));
+
+// ---- storage: Railway bucket, or a folder when testing locally -----------------
+const s3cfg = {
+  accessKeyId: env.S3_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY,
+  bucket: env.S3_BUCKET || env.AWS_S3_BUCKET_NAME || env.BUCKET, endpoint: env.S3_ENDPOINT || env.AWS_ENDPOINT_URL || env.ENDPOINT,
+  region: env.S3_REGION || env.AWS_DEFAULT_REGION || env.REGION || 'auto', virtualHostedStyle: env.S3_VIRTUAL === '1',
+};
+const ADMIN = env.ADMIN_SECRET || '';
+const s3 = s3cfg.accessKeyId && s3cfg.bucket ? new S3Client(s3cfg) : null;
+const DIR = env.STORE_DIR || './store';
+const store = {
+  file: k => s3 ? s3.file(k) : Bun.file(DIR + '/' + k),
+  async getJSON(k) { try { const f = store.file(k); if (!(await f.exists())) return null; return JSON.parse(await f.text()); } catch (e) { return null; } },
+  async putJSON(k, v) { try { if (s3) await s3.write(k, JSON.stringify(v), { type: 'application/json' }); else await Bun.write(DIR + '/' + k, JSON.stringify(v)); } catch (e) { console.error('store', k, e.message); } },
+  async bytes(k) { try { const f = store.file(k); if (!(await f.exists())) return null; return new Uint8Array(await f.arrayBuffer()); } catch (e) { return null; } },
+};
+const staticCache = new Map();
+async function serveStatic(key, type) {
+  let b = staticCache.get(key);
+  if (!b) {
+    const local = Bun.file('./public/' + key);   // files shipped with the repo
+    b = (await local.exists()) ? new Uint8Array(await local.arrayBuffer()) : await store.bytes('public/' + key);
+    if (!b) return new Response('Not found', { status: 404 }); staticCache.set(key, b);
+  }
+  return new Response(b, { headers: { 'content-type': type, 'cache-control': key.endsWith('.html') ? 'no-cache' : 'public, max-age=86400' } });
+}
+
+// ---- Telegram ------------------------------------------------------------------
+async function tg(method, body) {
+  if (!BOT) return null;
+  try {
+    const r = await fetch('https://api.telegram.org/bot' + BOT + '/' + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json(); if (!j.ok) console.error('tg', method, j.description); return j.result;
+  } catch (e) { console.error('tg', method, e.message); return null; }
+}
+const escH = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+function checkInitData(raw) {
+  if (!raw || !BOT) return null;
+  const p = new URLSearchParams(raw), hash = p.get('hash'); if (!hash) return null;
+  p.delete('hash');
+  const dcs = [...p.entries()].map(([k, v]) => k + '=' + v).sort().join('\n');
+  const key = createHmac('sha256', 'WebAppData').update(BOT).digest();
+  if (createHmac('sha256', key).update(dcs).digest('hex') !== hash) return null;
+  if (Date.now() / 1000 - Number(p.get('auth_date') || 0) > 86400 * 2) return null;
+  try { const u = JSON.parse(p.get('user')); return { id: String(u.id), name: u.first_name || u.username || 'Bowler' }; } catch (e) { return null; }
+}
+function whoIs(req) {
+  const u = checkInitData(req.headers.get('x-init'));
+  if (u) return u;
+  const g = req.headers.get('x-guest');
+  if (GUEST && g) { const [id, ...n] = g.split(':'); if (id) return { id: 'guest-' + id.slice(0, 24), name: (n.join(':') || 'Guest').slice(0, 24) }; }
+  return null;
+}
+
+// ---- games ----------------------------------------------------------------------
+const games = new Map();
+const newId = () => randomBytes(5).toString('base64url').replace(/[-_]/g, 'x').slice(0, 6).toUpperCase();
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+async function getGame(id) {
+  if (!id) return null;
+  if (games.has(id)) return games.get(id);
+  const g = await store.getJSON('games/' + id + '.json');
+  if (g) games.set(id, g);
+  return g;
+}
+const save = g => store.putJSON('games/' + g.id + '.json', g);
+function bump(g, ev) { g.seq++; if (ev) { ev.seq = g.seq; g.events.push(ev); if (g.events.length > 40) g.events.shift(); } }
+
+function createGame(chatId, host, chatTitle) {
+  const g = { id: newId(), chatId: chatId ? String(chatId) : null, chatTitle: chatTitle || '', msgId: null, host, status: 'lobby',
+    seats: [], match: null, events: [], seq: 1, turnAt: 0, created: Date.now(), next: null };
+  games.set(g.id, g);
+  return g;
+}
+
+function lobbyText(g) {
+  const names = g.seats.map((s, i) => (i + 1) + '. ' + escH(s.name) + (s.slug ? ' as ' + escH(s.charName) : ' (picking)')).join('\n') || 'Nobody yet.';
+  const st = g.status === 'lobby' ? 'Lobby open. Tap Play to join, pick your Degen Park bowler, then ' + escH(g.host.name) + ' starts it.'
+    : g.status === 'playing' ? 'Game on. Tap Play to watch or take your turn.' : 'Game over.';
+  return '<b>Degen Park Lanes</b> \u00b7 game ' + g.id + '\n' + st + '\n\n' + names;
+}
+function playUrl(g) { return APP_LINK ? APP_LINK + '?startapp=lanes_' + g.id : PUBLIC_URL + '/lanes/?g=' + g.id; }
+async function postLobby(g) {
+  if (!g.chatId) return;
+  const kb = { inline_keyboard: [[{ text: g.status === 'over' ? 'See the scoreboard' : 'Play', url: playUrl(g) }]] };
+  if (g.msgId) await tg('editMessageText', { chat_id: g.chatId, message_id: g.msgId, text: lobbyText(g), parse_mode: 'HTML', reply_markup: kb });
+  else { const m = await tg('sendMessage', { chat_id: g.chatId, text: lobbyText(g), parse_mode: 'HTML', reply_markup: kb }); if (m) g.msgId = m.message_id; }
+}
+
+function startMatch(g) {
+  g.seats = g.seats.filter(s => s.slug);
+  g.match = M.createMatch(g.seats.map(s => ({ slug: s.slug, name: s.charName })));
+  g.status = 'playing'; g.turnAt = Date.now(); g.elim = g.seats.map(() => false); g.streak = g.seats.map(() => 0);
+  bump(g, { type: 'start' });
+}
+
+const rnd = (a, r) => a[Math.floor(r() * a.length)];
+function leaderIdx(m) { const s = M.standings(m); return s.length > 1 && s[0].total > s[1].total ? s[0].idx : -1; }
+
+function doThrow(g, thrIn, auto) {
+  const m = g.match, me = m.cur, p = m.players[me];
+  const c = (v, a, b, d) => Math.max(a, Math.min(b, Number.isFinite(+v) ? +v : d));
+  const thr = { x: c(thrIn.x, -0.44, 0.44, 0), speed: c(thrIn.speed, 5.2, 10.2, 7), angle: c(thrIn.angle, -0.09, 0.09, 0), spin: c(thrIn.spin, -1, 1, 0), hookMul: 1, phase: c(thrIn.phase, 0, 0.9999, 0) };
+  const seed = (Math.random() * 2 ** 31) | 0, r = mulberry(seed ^ 0x51ed);
+  const before = p.game.standing.slice();
+  const leadBefore = leaderIdx(m);
+  const sim = P.simulate(before, thr, mulberry(seed));
+  const res = M.recordBall(m, sim.knocked, { gutter: sim.gutter });
+  p.side = (p.side || 0) + sim.side;
+  g.streak[me] = res.kind === 'strike' ? g.streak[me] + 1 : 0;
+  const k = res.kind, others = m.players.map((_, i) => i).filter(i => i !== me), lines = [];
+  if (auto) lines.push({ who: others.length ? rnd(others, r) : me, text: 'AFK. The house bowled for ' + p.name + '.', where: 'h' });
+  else {
+    const quiet = (k === 'open' || k === 'some') && r() < 0.45;
+    if (others.length && !quiet) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
+    if (!quiet || !others.length) lines.push({ who: me, text: T.self(k), where: 's' });
+  }
+  sim.props.forEach(id => lines.push({ who: others.length ? rnd(others, r) : me, text: T.prop(id, p.name), where: 'h' }));
+  if (g.streak[me] === 3 && others.length) lines.push({ who: rnd(others, r), text: T.turkey(p.name), where: 'h' });
+  if (res.turnEnd && m.players.length > 1) {
+    const la = leaderIdx(m);
+    if (la >= 0 && la !== leadBefore && la === me && M.total(p) > 0) lines.push({ who: rnd(others, r), text: T.lead(p.name), where: 'h' });
+    m.players.forEach((q, i) => {
+      if (!g.elim[i] && !res.matchOver && M.eliminated(m, i)) { g.elim[i] = true; const by = m.players.map((_, j) => j).filter(j => j !== i); lines.push({ who: rnd(by, r), text: T.elim(q.name), where: 'h' }); }
+    });
+  }
+  g.turnAt = Date.now();
+  const ev = { type: 'throw', player: me, before, thr, seed, knocked: sim.knocked, gutter: sim.gutter, props: sim.props, auto: !!auto,
+    res: { kind: k, n: res.n, turnEnd: res.turnEnd, matchOver: res.matchOver, next: res.next, rerack: res.rerack, frameEnd: res.frameEnd },
+    lines, match: JSON.parse(JSON.stringify(m)) };
+  bump(g, ev);
+  if (res.matchOver) finish(g);
+  return ev;
+}
+
+async function finish(g) {
+  g.status = 'over';
+  const st = M.standings(g.match), win = M.winners(g.match);
+  if (g.chatId) {
+    const lb = (await store.getJSON('lb/' + g.chatId + '.json')) || { players: {} };
+    st.forEach(r => {
+      const seat = g.seats[r.idx], key = seat.uid, e = lb.players[key] || { name: seat.name, games: 0, wins: 0, best: 0, strikes: 0 };
+      e.name = seat.name; e.games++; e.best = Math.max(e.best, r.total); e.strikes += g.match.players[r.idx].strikes; e.side = (e.side || 0) + (g.match.players[r.idx].side || 0);
+      if (g.seats.length > 1 && win.some(w => w.idx === r.idx)) e.wins++;
+      lb.players[key] = e;
+    });
+    await store.putJSON('lb/' + g.chatId + '.json', lb);
+    const rows = st.map(r => r.rank + '. ' + escH(g.seats[r.idx].name) + ' (' + escH(r.name) + ') \u2014 <b>' + r.total + '</b>').join('\n');
+    const head = g.seats.length < 2 ? 'Solo game done.' : win.length > 1 ? 'Tie game. ' + escH(T.tie()) : '\ud83c\udfc6 ' + escH(g.seats[win[0].idx].name) + ' wins. ' + escH(T.win());
+    await tg('sendMessage', { chat_id: g.chatId, text: '<b>Degen Park Lanes</b> \u00b7 game ' + g.id + '\n' + head + '\n\n' + rows, parse_mode: 'HTML' });
+    await postLobby(g);
+  }
+  await save(g);
+}
+
+// a bowler who walks away gets one bowled for them
+function checkAfk(g) {
+  if (g.status === 'playing' && Date.now() - g.turnAt > AFK_MS) {
+    doThrow(g, { x: 0, speed: 6, angle: (Math.random() - 0.5) * 0.1, spin: 0 }, true);
+    save(g);
+  }
+}
+
+function view(g, u, since) {
+  const me = u ? g.seats.findIndex(s => s.uid === u.id) : -1;
+  return { id: g.id, seq: g.seq, status: g.status, host: g.host.name, isHost: !!u && g.host.id === u.id, me,
+    seats: g.seats.map(s => ({ name: s.name, slug: s.slug })), match: g.match, next: g.next, invite: (APP_LINK || PUBLIC_URL) ? playUrl(g) : null,
+    afkIn: g.status === 'playing' ? Math.max(0, AFK_MS - (Date.now() - g.turnAt)) : null,
+    events: since >= 0 ? g.events.filter(e => e.seq > since) : [] };
+}
+
+const json = (o, s) => Response.json(o, { status: s || 200, headers: { 'cache-control': 'no-store' } });
+const err = (m, s) => json({ error: m }, s || 400);
+
+async function api(req, path) {
+  const u = whoIs(req);
+  const url = new URL(req.url);
+  const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+  if (path === '/api/lanes/new') {
+    if (!u) return err('Open the game from Telegram to play.', 401);
+    const n = createGame(null, u, ''); n.seats.push({ uid: u.id, name: u.name, slug: null, charName: null }); bump(n); await save(n);
+    return json(view(n, u, -1));
+  }
+  const g = await getGame(String(body.g || url.searchParams.get('g') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
+  if (!g) return err('No such game. Start one with /bowl in your group.', 404);
+  checkAfk(g);
+  if (path === '/api/lanes/state') return json(view(g, u, +url.searchParams.get('since') || 0));
+  if (!u) return err('Open the game from Telegram to play.', 401);
+  const seat = g.seats.findIndex(s => s.uid === u.id);
+  if (path === '/api/lanes/join') {
+    if (g.status !== 'lobby') return err('This game already started.');
+    if (seat < 0) { if (g.seats.length >= 4) return err('The lane is full (4 bowlers).'); g.seats.push({ uid: u.id, name: u.name, slug: null, charName: null }); bump(g); postLobby(g); }
+  } else if (path === '/api/lanes/pick') {
+    if (g.status !== 'lobby' || seat < 0) return err('Join first.');
+    const slug = String(body.slug || ''), name = String(body.name || '').slice(0, 30);
+    if (ROSTER_SLUGS.size && !ROSTER_SLUGS.has(slug)) return err('Unknown character.');
+    if (g.seats.some((s, i) => i !== seat && s.slug === slug)) return err('Someone already picked that one.');
+    g.seats[seat].slug = slug; g.seats[seat].charName = name || slug; bump(g); postLobby(g);
+  } else if (path === '/api/lanes/leave') {
+    if (g.status === 'lobby' && seat >= 0) { g.seats.splice(seat, 1); bump(g); postLobby(g); }
+  } else if (path === '/api/lanes/start') {
+    if (g.host.id !== u.id) return err('Only ' + g.host.name + ' can start this game.');
+    if (g.status !== 'lobby') return err('Already started.');
+    if (!g.seats.some(s => s.slug)) return err('Somebody has to pick a bowler first.');
+    startMatch(g); postLobby(g);
+  } else if (path === '/api/lanes/throw') {
+    if (g.status !== 'playing') return err('No game running.');
+    if (seat !== g.match.cur) return err('Not your turn.');
+    const ev = doThrow(g, body.thr || {});
+    await save(g);
+    return json({ event: ev, state: view(g, u, -1) });
+  } else if (path === '/api/lanes/rematch') {
+    if (g.status !== 'over' || seat < 0) return err('Not now.');
+    if (!g.next) {
+      const order = M.standings(g.match).slice().reverse().map(r => g.seats[r.idx]);
+      const n = createGame(g.chatId, u, g.chatTitle); n.seats = order.map(s => ({ ...s }));
+      startMatch(n); g.next = n.id; bump(g); await save(n); await postLobby(n);
+    }
+  } else return err('Unknown', 404);
+  await save(g);
+  return json(view(g, u, -1));
+}
+
+async function onUpdate(up) {
+  const msg = up.message; if (!msg || !msg.text) return;
+  const cmd = msg.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
+  const chat = msg.chat, user = { id: String(msg.from.id), name: msg.from.first_name || msg.from.username || 'Bowler' };
+  if (cmd === '/bowl') {
+    const g = createGame(chat.id, user, chat.title);
+    await postLobby(g); await save(g);
+  } else if (cmd === '/lanes' || cmd === '/leaderboard') {
+    const lb = await store.getJSON('lb/' + chat.id + '.json');
+    const rows = lb ? Object.values(lb.players).sort((a, b) => b.wins - a.wins || b.best - a.best).slice(0, 10)
+      .map((e, i) => (i + 1) + '. ' + escH(e.name) + ' \u2014 ' + e.wins + ' wins, best ' + e.best + ', ' + e.strikes + ' strikes' + (e.side ? ', ' + e.side + ' side hustle' : '')) : [];
+    await tg('sendMessage', { chat_id: chat.id, parse_mode: 'HTML', text: '<b>Degen Park Lanes leaderboard</b>\n' + (rows.join('\n') || 'No games yet. Type /bowl to start one.') });
+  } else if (cmd === '/start' || cmd === '/help') {
+    const kb = APP_LINK ? { inline_keyboard: [[{ text: 'Enter the lounge', url: APP_LINK }]] } : undefined;
+    await tg('sendMessage', { chat_id: chat.id, text: 'Degen Vegas game hub. Add me to a group and type /bowl to open a bowling lane for 1 to 4 players. /lanes shows the group leaderboard.', reply_markup: kb });
+  }
+}
+
+let hooked = false;
+async function ensureWebhook() {
+  if (hooked || !BOT || !PUBLIC_URL || !SECRET) return; hooked = true;
+  await tg('setWebhook', { url: PUBLIC_URL + '/tg/' + SECRET, allowed_updates: ['message'], drop_pending_updates: true });
+  await tg('setMyCommands', { commands: [{ command: 'bowl', description: 'Open a bowling lane for this group' }, { command: 'lanes', description: 'Group leaderboard' }] });
+}
+
+const TYPES = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml' };
+// the hub's game list; add a row here (and its files under public/) to drop in a new game
+const GAMES = [
+  { id: 'lanes', name: 'Degen Park Lanes', tag: 'Bowling \u00b7 1 to 4 players \u00b7 live in your group', path: '/lanes/', live: true },
+];
+Bun.serve({
+  port: Number(env.PORT || 3000),
+  async fetch(req) {
+    const url = new URL(req.url), path = url.pathname;
+    try {
+      ensureWebhook();
+      if (path === '/health') return new Response('ok');
+      // file updates for the hub: PUT /admin/put/<key> with the admin secret
+      if (ADMIN && path.startsWith('/admin/') && req.headers.get('x-admin') === ADMIN) {
+        if (path === '/admin/flush') { staticCache.clear(); return new Response('flushed'); }
+        const key = decodeURIComponent(path.slice('/admin/put/'.length));
+        if (req.method !== 'PUT' || !/^(public|server)\/[a-z0-9][a-z0-9._/-]*$/.test(key) || key.includes('..')) return err('bad key');
+        const data = new Uint8Array(await req.arrayBuffer());
+        if (s3) await s3.write(key, data); else await Bun.write(DIR + '/' + key, data);
+        staticCache.delete(key.slice(7));
+        return json({ ok: true, key, bytes: data.length });
+      }
+      if (SECRET && path === '/tg/' + SECRET && req.method === 'POST') { await onUpdate(await req.json()); return new Response('ok'); }
+      if (path === '/api/telegram/auth' && req.method === 'POST') {
+        const b = await req.json().catch(() => ({})), u = checkInitData(b.initData);
+        return u ? json({ user: { id: u.id, first_name: u.name } }) : err('Not signed in', 401);
+      }
+      if (path === '/api/games') return json({ games: GAMES });
+      if (path.startsWith('/api/lanes/')) return await api(req, path);
+      let key = path.replace(/^\/+/, '');
+      if (key === '' || key.endsWith('/')) key += 'index.html';
+      if (key === 'lanes') return Response.redirect('/lanes/' + url.search, 302);
+      const ext = (key.match(/\.([a-z0-9]+)$/) || [])[1];
+      if (!/^[a-z0-9][a-z0-9._/-]*$/.test(key) || key.includes('..') || !TYPES[ext]) return new Response('Not found', { status: 404 });
+      return await serveStatic(key, TYPES[ext]);
+    } catch (e) { console.error(e); return err('Server error', 500); }
+  },
+});
+console.log('Degen Park Lanes listening', env.PORT || 3000, s3 ? 'bucket' : 'disk', GUEST ? 'GUEST ON' : '');

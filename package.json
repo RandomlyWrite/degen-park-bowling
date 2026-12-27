@@ -1,0 +1,8 @@
+{
+  "name": "degen-vegas-hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun server.js"
+  }
+}
