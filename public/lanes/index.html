@@ -70,7 +70,12 @@
     80% { opacity: 1; transform: scale(1.04) rotate(-4deg); } 100% { opacity: 0; transform: scale(.9) rotate(-4deg); } }
   #hint { position: fixed; left: 50%; bottom: calc(var(--sab) + 24%); translate: -50% 0; z-index: 4; font: italic 600 17px var(--body);
     text-align: center; text-shadow: 0 2px 4px #000; pointer-events: none; transition: opacity .3s; width: 86vw; }
-  #mph { position: fixed; left: 12px; top: calc(var(--sat) + 150px); z-index: 4; font: 700 15px var(--body); color: var(--dim); pointer-events: none; text-align: left; white-space: pre; }
+  #mph { position: fixed; left: 12px; top: calc(var(--sat) + 150px); z-index: 4; font: 700 15px var(--body); color: var(--ink); background: #120c16; border: 2px solid var(--cyan); border-radius: 4px 9px 5px 8px; padding: 3px 9px; transform: rotate(-2deg); box-shadow: 3px 4px 0 rgba(0,0,0,.6); pointer-events: none; text-align: left; white-space: pre; }
+  #mph:empty { display: none; }
+  /* wide screens: the HUD sits over the lane, clear of the pin camera on the right */
+  body.wide #hud { right: 40%; }
+  body.wide #hint, body.wide #bh { left: 30%; }
+  body.wide #hint { width: 56vw; }
 
   /* overlays */
   .ov { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: flex-start;
@@ -1148,6 +1153,7 @@ window.DEGEN_ROSTER = [
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     F = Math.min(W * 2.3, H * 1.25); HOR = H * 0.3;
     CX = W > H * 1.1 ? W * 0.3 : W / 2; // on a wide screen the lane sits left and the pin camera takes the right
+    if (document.body && document.body.classList) document.body.classList.toggle('wide', W > H * 1.1);
   }
   function proj(x, y, z) {
     const dz = z - S.camZ;
@@ -1347,8 +1353,8 @@ window.DEGEN_ROSTER = [
     drawBallReturn();
     // overhead score screens hanging over each lane, cut from black card with a cream face
     for (let k = -2; k <= 2; k++) {
-      const ox = k * LANE_GAP, z = 6;
-      const a = proj(ox - 0.42, 3.05, z), b = proj(ox + 0.42, 2.55, z), r0 = proj(ox, 3.6, z), r1 = proj(ox, 3.05, z);
+      const ox = k * LANE_GAP, z = 11.5;
+      const a = proj(ox - 0.4, 2.78, z), b = proj(ox + 0.4, 2.34, z), r0 = proj(ox, 3.6, z), r1 = proj(ox, 2.78, z);
       if (!a || !b || b.x - a.x < 6) continue;
       ctx.strokeStyle = '#120c16'; ctx.lineWidth = Math.max(1, 0.02 * a.s); ctx.beginPath(); if (r0 && r1) { ctx.moveTo(r0.x, r0.y); ctx.lineTo(r1.x, r1.y); } ctx.stroke();
       ctx.fillStyle = '#120c16'; ctx.fillRect(a.x - 3, a.y - 3, b.x - a.x + 6, b.y - a.y + 6);
@@ -1530,9 +1536,9 @@ window.DEGEN_ROSTER = [
   // a speech bubble on the canvas, tied to a spot in the world
   function drawBubble() {
     const bb = S.bubble; if (!bb) return;
-    const a = Math.min(1, bb.life * 4, (bb.dur - bb.life) * 4); if (a <= 0) return;
-    let pt = null;
-    if (bb.pin !== undefined && rackCamOn()) { const pins = S.world ? S.world.pins : (S.display || []); const p = pins.find(q => q.id === bb.pin); if (p) pt = projCam(p.x, C.PIN_H * 1.15, p.z); if (pt) pt.y = Math.max(pt.y, rackCamRect().y + 30); }
+    const a = Math.min(1, bb.life * 8, (bb.dur - bb.life) * 8); if (a <= 0) return;
+    let pt = null, below = false;
+    if (bb.pin !== undefined && rackCamOn()) { const pins = S.world ? S.world.pins : (S.display || []); const p = pins.find(q => q.id === bb.pin); if (p) pt = projCam(p.x, 0, p.z + 0.25); if (pt) { const rr = rackCamRect(); pt.y = Math.min(pt.y, rr.y + rr.h - 70); below = true; } }
     else if (bb.pin !== undefined && S.gag && S.gag.id === bb.pin && !S.world) { const bx = camBox(); pt = { x: bx.x + bx.w * 0.4, y: bx.y - 2 }; }
     else if (bb.pin !== undefined) { const pins = S.world ? S.world.pins : (S.display || []); const p = pins.find(q => q.id === bb.pin); if (p) pt = proj(p.x, C.PIN_H * 1.3, p.z); }
     else if (bb.at) pt = proj(bb.at.x, 0.7, bb.at.z);
@@ -1545,13 +1551,15 @@ window.DEGEN_ROSTER = [
     for (const wd of words) { const t = ln ? ln + ' ' + wd : wd; if (ctx.measureText(t).width > maxW && ln) { lines.push(ln); ln = wd; } else ln = t; }
     if (ln) lines.push(ln);
     const nm = bb.name || '', lh = fs * 1.15, bw = Math.max(...lines.map(l => ctx.measureText(l).width), ctx.measureText(nm).width) + 20, bh = lh * lines.length + (nm ? lh * 0.9 : 0) + 14;
-    const x = clamp(pt.x - bw / 2, 8, W - bw - 8), y = clamp(pt.y - bh - 14, 60, H - bh - 8);
-    roundRect(x, y, bw, bh, 10); ctx.fillStyle = 'rgba(10,7,14,0.92)'; ctx.fill();
+    const x = clamp(pt.x - bw / 2, 8, CW - bw - 8), y = below ? clamp(pt.y + 14, 60, CH - bh - 8) : clamp(pt.y - bh - 14, 60, H - bh - 8);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; roundRect(x + 4, y + 5, bw, bh, 10); ctx.fill();
+    roundRect(x, y, bw, bh, 10); ctx.fillStyle = '#f4ede0'; ctx.fill();
     ctx.strokeStyle = bb.color || COL.PINK; ctx.lineWidth = 2; ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(clamp(pt.x - 7, x + 10, x + bw - 24), y + bh); ctx.lineTo(clamp(pt.x, x + 14, x + bw - 14), y + bh + 10); ctx.lineTo(clamp(pt.x + 7, x + 24, x + bw - 10), y + bh); ctx.fillStyle = bb.color || COL.PINK; ctx.fill();
+    const ey = below ? y : y + bh, tip = below ? y - 10 : y + bh + 10;
+    ctx.beginPath(); ctx.moveTo(clamp(pt.x - 7, x + 10, x + bw - 24), ey); ctx.lineTo(clamp(pt.x, x + 14, x + bw - 14), tip); ctx.lineTo(clamp(pt.x + 7, x + 24, x + bw - 10), ey); ctx.fillStyle = bb.color || COL.PINK; ctx.fill();
     ctx.textBaseline = 'top'; let ty = y + 7;
-    if (nm) { ctx.fillStyle = bb.color || COL.PINK; ctx.font = '700 ' + (fs * 0.78).toFixed(1) + 'px "Barlow Condensed", sans-serif'; ctx.fillText(nm.toUpperCase(), x + 10, ty); ty += lh * 0.9; ctx.font = '700 ' + fs + 'px "Barlow Condensed", sans-serif'; }
-    ctx.fillStyle = COL.CREAM; lines.forEach(l => { ctx.fillText(l, x + 10, ty); ty += lh; });
+    if (nm) { ctx.fillStyle = '#9b2c3a'; ctx.font = '700 ' + (fs * 0.78).toFixed(1) + 'px "Barlow Condensed", sans-serif'; ctx.fillText(nm.toUpperCase(), x + 10, ty); ty += lh * 0.9; ctx.font = '700 ' + fs + 'px "Barlow Condensed", sans-serif'; }
+    ctx.fillStyle = '#1d1622'; lines.forEach(l => { ctx.fillText(l, x + 10, ty); ty += lh; });
     ctx.restore();
   }
   function say(spot, text, color, dur) {
@@ -1799,7 +1807,8 @@ window.DEGEN_ROSTER = [
   }
   function rackCamView() {
     const r = rackCamRect();
-    return { r, F: Math.min(r.w * 2.1, r.h * 1.7), HOR: r.h * 0.33, camZ: C.HEAD_Z - 2.2, camH: 0.5 };
+    const tall = r.h > r.w * 1.3;
+    return { r, F: Math.min(r.w * 2.05, r.h * 1.6), HOR: r.h * (tall ? 0.3 : 0.26), camZ: C.HEAD_Z - 3.3, camH: 0.62 };
   }
   function withView(v, fn) {
     const keep = [W, H, F, HOR, CX, S.camZ, S.camH];
@@ -1844,7 +1853,7 @@ window.DEGEN_ROSTER = [
     const col = curColor(), hgt = Math.min(H * 0.21, 200), wid = hgt * im.naturalWidth / im.naturalHeight;
     const bx = S.mode === 'aim' ? S.aimX : S.world ? S.world.ball.x : S.aimX, b = proj(bx, 0, 0.25); if (!b) return;
     const t = S.world ? Math.min(1, S.world.t * 2.2) : 0; // after the throw the bowler drops out of shot
-    const x = b.x + wid * 0.62, y = H + hgt * 0.16 + t * hgt * 0.9 + (S.mode === 'aim' ? Math.sin(S.t * 2.4) * 3 : 0);
+    const side = b.x - wid * 0.85 > wid * 0.45 ? -1 : 1, x = b.x + side * wid * 0.85, y = H + hgt * 0.16 + t * hgt * 0.9 + (S.mode === 'aim' ? Math.sin(S.t * 2.4) * 3 : 0);
     ctx.save(); ctx.globalAlpha = 1 - t * 0.6; ctx.shadowColor = col; ctx.shadowBlur = 18;
     ctx.translate(x, y - hgt / 2); ctx.rotate(-0.06 + (S.mode === 'aim' ? Math.sin(S.t * 2.4) * 0.03 : 0.15 * t));
     ctx.drawImage(im, -wid / 2, -hgt / 2, wid, hgt); ctx.restore();
