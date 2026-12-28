@@ -1174,80 +1174,156 @@ window.DEGEN_ROSTER = [
 
   // ---- the alley -------------------------------------------------------------
   const BACK_Z = C.PIT_Z + 0.9;
+  // The alley: Degen Park Vegas. A long sunset mural over the pin decks, numbered lanes on both sides,
+  // a cream approach, a casino carpet and a ball return. All flat cut-paper shapes.
+  const LANE_GAP = 1.78, OUR_LANE = 7;
+  let muralCv = null;
+  function makeMural() {
+    try {
+      const c = document.createElement('canvas'); c.width = 1400; c.height = 260; const x = c.getContext('2d');
+      const sky = x.createLinearGradient(0, 0, 0, 260);
+      sky.addColorStop(0, '#3b2560'); sky.addColorStop(0.35, '#a63f7a'); sky.addColorStop(0.62, '#f07a4a'); sky.addColorStop(0.8, '#ffcf5a'); sky.addColorStop(1, '#ffe39a');
+      x.fillStyle = sky; x.fillRect(0, 0, 1400, 260);
+      x.fillStyle = '#ffe9a8'; x.beginPath(); x.arc(860, 205, 70, Math.PI, 0); x.fill(); // the sun, sinking like a bankroll
+      const ridge = (y0, amp, seed, col) => { x.fillStyle = col; x.beginPath(); x.moveTo(0, 260); for (let i = 0; i <= 28; i++) x.lineTo(i * 50, y0 - amp * Math.abs(Math.sin(i * 1.7 + seed)) - cutJit[(i * 5 + seed * 13) % 400] * 14); x.lineTo(1400, 260); x.fill(); };
+      ridge(200, 55, 1, '#8e3f6e'); ridge(222, 34, 3, '#5e2a55');
+      // a strip skyline out in the desert, lit up
+      [[980, 70, 34], [1020, 110, 26], [1050, 84, 40], [1094, 130, 22], [1120, 92, 36], [1160, 60, 44], [300, 64, 30], [336, 96, 24]].forEach(([bx, hh, ww], i) => {
+        x.fillStyle = '#2a1838'; x.fillRect(bx, 236 - hh, ww, hh);
+        x.fillStyle = i % 2 ? '#ff5fa2' : '#5fe8ff'; for (let wy = 236 - hh + 8; wy < 230; wy += 12) for (let wx = bx + 5; wx < bx + ww - 5; wx += 9) if (cutJit[(wx + wy) % 400] > -0.1) x.fillRect(wx, wy, 4, 5);
+      });
+      x.fillStyle = '#2a1838'; x.fillRect(1094 + 9, 236 - 175, 4, 50); x.beginPath(); x.ellipse(1094 + 11, 236 - 128, 12, 6, 0, 0, Math.PI * 2); x.fill(); // a needle tower
+      x.fillStyle = '#c98a3a'; x.fillRect(0, 236, 1400, 24); // desert floor
+      const palm = (px, ph, lean) => {
+        x.strokeStyle = '#241329'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.moveTo(px, 250); x.quadraticCurveTo(px + lean * 0.5, 250 - ph * 0.6, px + lean, 250 - ph); x.stroke();
+        x.fillStyle = '#241329'; for (let k = 0; k < 7; k++) { const a = -Math.PI / 2 + (k - 3) * 0.45; x.beginPath(); x.ellipse(px + lean + Math.cos(a) * 26, 250 - ph + Math.sin(a) * 12 + 8, 30, 7, a, 0, Math.PI * 2); x.fill(); }
+      };
+      palm(150, 150, -18); palm(205, 118, 14); palm(640, 135, 10); palm(1300, 160, -22); palm(1250, 112, 16);
+      x.strokeStyle = '#241329'; x.lineWidth = 3; // birds, circling
+      [[720, 60], [760, 44], [790, 70], [520, 50]].forEach(([bx, by]) => { x.beginPath(); x.moveTo(bx - 10, by); x.quadraticCurveTo(bx - 4, by - 7, bx, by); x.quadraticCurveTo(bx + 4, by - 7, bx + 10, by); x.stroke(); });
+      muralCv = c;
+    } catch (e) { muralCv = null; }
+  }
+  function quad3(pts, fill) { const q = pts.map(p => proj(p[0], p[1], p[2])); if (q.every(Boolean)) poly(q, fill); }
+  function pinShape(x, z, scale) {
+    const b = proj(x, 0, z); if (!b) return;
+    const h = C.PIN_H * b.s * scale, w = h * 0.36;
+    ctx.save(); ctx.translate(b.x, b.y); pinPath(w, h); ctx.fillStyle = '#f4ede0'; ctx.fill();
+    ctx.fillStyle = '#c4334a'; ctx.fillRect(-w * 0.3, -h * 0.72, w * 0.6, h * 0.06); ctx.restore();
+  }
+  // one lane's surface, gutters and kickbacks; ours gets the hand-cut strips and the neon
+  function laneSurface(ox, ours, nearZ) {
+    const z0 = Math.max(nearZ, -0.4);
+    floorQuad(ox - C.GUTTER_OUT, ox - C.LANE_HALF, nearZ, C.PIT_Z, '#3f4b63');
+    floorQuad(ox + C.LANE_HALF, ox + C.GUTTER_OUT, nearZ, C.PIT_Z, '#3f4b63');
+    floorQuad(ox - C.GUTTER_OUT, ox + C.GUTTER_OUT, C.PIT_Z, BACK_Z, '#0b0910');
+    const STR = ours ? 7 : 3, sw = 2 * C.LANE_HALF / STR;
+    const tones = ['#d4943f', '#de9f4a', '#cb8c3a', '#e0a752', '#d19644', '#e2a84f', '#c98a3a'];
+    const zsteps = [z0, 1.5, 3.5, 6, 9, 12.5, 16, C.PIT_Z];
+    for (let k = 0; k < STR; k++) {
+      const xa = ox - C.LANE_HALF + k * sw, xb = xa + sw, left = [], right = [];
+      zsteps.forEach((z, j) => {
+        if (z < z0) return;
+        const ja = k === 0 ? 0 : cutJit[(k * 13 + j * 7 + (ours ? 0 : 90)) % 400] * 0.018, jb = k === STR - 1 ? 0 : cutJit[((k + 1) * 13 + j * 7 + (ours ? 0 : 90)) % 400] * 0.018;
+        const pa = proj(xa + ja, 0, z), pb = proj(xb + jb, 0, z); if (pa && pb) { left.push(pa); right.push(pb); }
+      });
+      if (left.length < 2) continue;
+      poly(left.concat(right.reverse()), tones[(k * 3 + (ours ? 0 : 2)) % 7]);
+      if (k > 0) { ctx.strokeStyle = 'rgba(80,40,10,0.35)'; ctx.lineWidth = 1.4; ctx.beginPath(); left.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }
+    }
+    const fz = proj(ox, 0, C.PIT_Z), nz = proj(ox, 0, Math.max(z0, 2));
+    if (fz && nz) { const sg = ctx.createLinearGradient(0, nz.y, 0, fz.y); sg.addColorStop(0, 'rgba(40,10,30,0)'); sg.addColorStop(1, 'rgba(40,10,30,0.45)'); floorQuad(ox - C.LANE_HALF, ox + C.LANE_HALF, Math.max(z0, 2), C.PIT_Z, sg); }
+    [-1, 1].forEach(sd => quad3([[ox + sd * C.GUTTER_OUT, 0, C.KICK_Z], [ox + sd * C.GUTTER_OUT, 0, BACK_Z], [ox + sd * C.GUTTER_OUT, 0.55, BACK_Z], [ox + sd * C.GUTTER_OUT, 0.55, C.KICK_Z]], '#2b2234'));
+  }
+  // the ball return, between our lane and the one on the left: a red paper hood on a black base, balls queued
+  function drawBallReturn() {
+    const bx = -0.98, bz = 1.1, b = proj(bx, 0, bz); if (!b) return;
+    const sc = b.s, w = 0.62 * sc, h = 0.42 * sc;
+    ctx.save(); ctx.translate(b.x, b.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(0, 0, w * 0.65, h * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#7f1f2e'; ctx.beginPath(); ctx.ellipse(0, -h * 0.18, w * 0.58, h * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#a62a3c'; ctx.fillRect(-w * 0.58, -h * 0.4, w * 1.16, h * 0.22);
+    ctx.fillStyle = '#c23a4e'; ctx.beginPath(); ctx.ellipse(0, -h * 0.4, w * 0.58, h * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+    ['#1d1622', '#3b2a5a', '#7f1f2e'].forEach((c, i) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc((i - 1) * w * 0.3, -h * 0.5, w * 0.13, 0, Math.PI * 2); ctx.fill(); });
+    ctx.fillStyle = '#1d1622'; ctx.beginPath(); ctx.moveTo(-w * 0.3, -h * 0.55); ctx.lineTo(-w * 0.22, -h * 1.25); ctx.quadraticCurveTo(0, -h * 1.45, w * 0.22, -h * 1.25); ctx.lineTo(w * 0.3, -h * 0.55); ctx.fill();
+    ctx.strokeStyle = '#c23a4e'; ctx.lineWidth = Math.max(1, w * 0.04); ctx.stroke();
+    ctx.restore();
+  }
   function drawAlley() {
-    ctx.fillStyle = COL.INK; ctx.fillRect(0, 0, W, H);
-    // back wall with the park mural and the neon sign
-    const tl = proj(-3, 3.2, BACK_Z), br = proj(3, 0, BACK_Z);
-    if (tl && br) {
-      ctx.fillStyle = '#0d0a12'; ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-      const m0 = proj(-1.25, 2.35, BACK_Z), m1 = proj(1.25, 0.72, BACK_Z);
-      if (m0 && m1) {
-        const mw = m1.x - m0.x, mh = m1.y - m0.y, pad = mw * 0.05, fr = [];
-        for (let i = 0; i <= 24; i++) { // torn paper mat behind the mural
-          const u = i / 24, e = cutJit[(i * 11) % 400] * pad * 0.5;
-          fr.push(i <= 6 ? { x: m0.x - pad + (mw + pad * 2) * (u * 4), y: m0.y - pad + e } : i <= 12 ? { x: m1.x + pad + e, y: m0.y - pad + (mh + pad * 2) * ((u - 0.25) * 4) } :
-            i <= 18 ? { x: m1.x + pad - (mw + pad * 2) * ((u - 0.5) * 4), y: m1.y + pad + e } : { x: m0.x - pad + e, y: m1.y + pad - (mh + pad * 2) * ((u - 0.75) * 4) });
-        }
-        poly(fr.map(q => ({ x: q.x + pad * 0.4, y: q.y + pad * 0.5 })), 'rgba(0,0,0,0.6)'); poly(fr, '#9b2c3a');
-        if (mural.complete && mural.naturalWidth) {
-          const ir = mural.naturalWidth / mural.naturalHeight, r = mw / mh;
-          let sw = mural.naturalWidth, sh = mural.naturalHeight, sx = 0, sy = 0;
-          if (ir > r) { sw = sh * r; sx = (mural.naturalWidth - sw) / 2; } else { sh = sw / r; sy = (mural.naturalHeight - sh) * 0.35; }
-          ctx.drawImage(mural, sx, sy, sw, sh, m0.x, m0.y, mw, mh);
-        }
-        ctx.fillStyle = 'rgba(12,4,20,0.45)'; ctx.fillRect(m0.x, m0.y, mw, mh);
-        ctx.save(); ctx.strokeStyle = COL.CYAN; ctx.shadowColor = COL.CYAN; ctx.shadowBlur = 12; ctx.lineWidth = Math.max(1.5, 0.02 * m1.s);
-        ctx.strokeRect(m0.x, m0.y, mw, mh); ctx.restore();
-      }
-      // masking panel over the pins
-      const p0 = proj(-1.25, 0.7, BACK_Z), p1 = proj(1.25, 0.32, BACK_Z);
+    ctx.fillStyle = '#1b1422'; ctx.fillRect(0, 0, W, H); // far dark
+    const nearZ = Math.max(S.camZ + 0.4, -6);
+    // dropped ceiling: dark tiles with buzzing light panels running toward the pins
+    quad3([[-12, 3.6, Math.max(S.camZ + 0.3, -6)], [12, 3.6, Math.max(S.camZ + 0.3, -6)], [12, 3.6, BACK_Z], [-12, 3.6, BACK_Z]], '#231a2c');
+    for (let lz = 1; lz < BACK_Z - 1; lz += 3.2) for (let k = -2; k <= 2; k++) {
+      const flick = k === 1 && lz > 10 && S.t % 3 < 0.15; // one tube that never got fixed
+      quad3([[k * LANE_GAP - 0.18, 3.59, lz], [k * LANE_GAP + 0.18, 3.59, lz], [k * LANE_GAP + 0.18, 3.59, lz + 1.4], [k * LANE_GAP - 0.18, 3.59, lz + 1.4]], flick ? '#5a5248' : '#f3e6c4');
+    }
+    // back wall and the sunset mural running across every lane
+    quad3([[-12, 3.6, BACK_Z], [12, 3.6, BACK_Z], [12, 0, BACK_Z], [-12, 0, BACK_Z]], '#2a2030');
+    const m0 = proj(-10, 3.05, BACK_Z), m1 = proj(10, 1.02, BACK_Z);
+    if (m0 && m1) {
+      if (!muralCv) makeMural();
+      if (muralCv) ctx.drawImage(muralCv, m0.x, m0.y, m1.x - m0.x, m1.y - m0.y);
+      ctx.strokeStyle = '#120c16'; ctx.lineWidth = Math.max(1, 0.03 * m1.s); ctx.strokeRect(m0.x, m0.y, m1.x - m0.x, m1.y - m0.y);
+    }
+    // a sign on the wall, left of our lane
+    const s0 = proj(-3.05, 2.55, BACK_Z - 0.02), s1 = proj(-2.05, 1.95, BACK_Z - 0.02);
+    if (s0 && s1 && s1.x - s0.x > 14) {
+      const sw2 = s1.x - s0.x, sh2 = s1.y - s0.y;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(s0.x + sw2 * 0.04, s0.y + sh2 * 0.06, sw2, sh2);
+      ctx.fillStyle = '#ece4d2'; ctx.fillRect(s0.x, s0.y, sw2, sh2); ctx.strokeStyle = '#1d1622'; ctx.lineWidth = Math.max(1, sw2 * 0.03); ctx.strokeRect(s0.x, s0.y, sw2, sh2);
+      ctx.fillStyle = '#1d1622'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '400 ' + (sh2 * 0.26).toFixed(1) + 'px Bungee, Impact, sans-serif';
+      ctx.fillText('REHAB LEAGUE', s0.x + sw2 / 2, s0.y + sh2 * 0.34); ctx.fillText('FRIDAYS', s0.x + sw2 / 2, s0.y + sh2 * 0.7);
+    }
+    // masking beam over the pin decks with lane numbers
+    quad3([[-12, 1.02, BACK_Z - 0.05], [12, 1.02, BACK_Z - 0.05], [12, 0.62, BACK_Z - 0.05], [-12, 0.62, BACK_Z - 0.05]], '#ddd5c4');
+    quad3([[-12, 0.66, BACK_Z - 0.06], [12, 0.66, BACK_Z - 0.06], [12, 0.6, BACK_Z - 0.06], [-12, 0.6, BACK_Z - 0.06]], '#8a8172');
+    for (let k = -4; k <= 4; k++) {
+      const n = proj(k * LANE_GAP, 0.84, BACK_Z - 0.06); if (!n || k === 0) continue;
+      ctx.fillStyle = '#1d1622'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '400 ' + (0.2 * n.s).toFixed(1) + 'px Bungee, Impact, sans-serif';
+      ctx.fillText(String(OUR_LANE + k), n.x, n.y);
+    }
+    { // our lane's header: the neon sign
+      const p0 = proj(-0.85, 1.0, BACK_Z - 0.07), p1 = proj(0.85, 0.64, BACK_Z - 0.07);
       if (p0 && p1) {
-        ctx.fillStyle = '#050307'; ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
-        let fs = (p1.y - p0.y) * 0.62;
+        ctx.fillStyle = '#120c16'; ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+        let fs = (p1.y - p0.y) * 0.5;
         ctx.font = '400 ' + fs.toFixed(1) + 'px Monoton, Bungee, Impact, sans-serif';
         const tw = ctx.measureText('DEGEN PARK LANES').width, maxW = (p1.x - p0.x) * 0.9;
         if (tw > maxW) { fs *= maxW / tw; ctx.font = '400 ' + fs.toFixed(1) + 'px Monoton, Bungee, Impact, sans-serif'; }
         if (fs > 4) {
           const on = !(S.t % 7 > 6.6 && S.t % 0.2 < 0.1); // the odd buzz
           ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.shadowColor = COL.PINK; ctx.shadowBlur = on ? 16 : 3; ctx.fillStyle = on ? '#ffd6e6' : '#6b3048';
+          ctx.shadowColor = COL.PINK; ctx.shadowBlur = on ? 14 : 3; ctx.fillStyle = on ? '#ffd6e6' : '#6b3048';
           ctx.fillText('DEGEN PARK LANES', CX, (p0.y + p1.y) / 2); ctx.restore();
         }
       }
     }
-    // floor and pit
-    floorQuad(-6, 6, -6, BACK_Z, '#050407');
-    floorQuad(-C.GUTTER_OUT, C.GUTTER_OUT, C.PIT_Z, BACK_Z, '#000');
-    floorQuad(-C.GUTTER_OUT, -C.LANE_HALF, -4.6, C.PIT_Z, '#120f16');
-    floorQuad(C.LANE_HALF, C.GUTTER_OUT, -4.6, C.PIT_Z, '#120f16');
-    // the lane: strips of brown construction paper, cut by hand and glued edge to edge
-    const nearZ = Math.max(S.camZ + 0.4, -4.6), z0 = Math.max(nearZ, -0.4);
-    const STR = 7, sw = 2 * C.LANE_HALF / STR, tones = ['#6e4630', '#7c5236', '#664029', '#83593b', '#704a31', '#7a4f34', '#694330'];
-    const zsteps = [z0, 1.5, 3.5, 6, 9, 12.5, 16, C.PIT_Z];
-    for (let k = 0; k < STR; k++) {
-      const xa = -C.LANE_HALF + k * sw, xb = xa + sw, left = [], right = [];
-      zsteps.forEach((z, j) => {
-        if (z < z0) return;
-        const ja = k === 0 ? 0 : cutJit[(k * 13 + j * 7) % 400] * 0.018, jb = k === STR - 1 ? 0 : cutJit[((k + 1) * 13 + j * 7) % 400] * 0.018;
-        const pa = proj(xa + ja, 0, z), pb = proj(xb + jb, 0, z); if (pa && pb) { left.push(pa); right.push(pb); }
-      });
-      if (left.length < 2) continue;
-      poly(left.concat(right.reverse()), tones[k]);
-      // the glued seam casts a thin shadow
-      if (k > 0) { ctx.strokeStyle = 'rgba(0,0,0,0.38)'; ctx.lineWidth = 1.6; ctx.beginPath(); left.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); }
+    // floor: cream approach, casino carpet behind it
+    floorQuad(-12, 12, nearZ, C.PIT_Z, '#191320');
+    floorQuad(-12, 12, nearZ, 0, '#e6d9bd');
+    if (nearZ < -2.9) {
+      floorQuad(-12, 12, nearZ, -3.0, '#24306a');
+      for (let cz = -3.35; cz > nearZ; cz -= 0.55) for (let cx2 = -6; cx2 <= 6; cx2 += 0.55) {
+        const q = proj(cx2 + (Math.round(cz / 0.55) % 2) * 0.27, 0, cz); if (!q) continue;
+        ctx.fillStyle = (Math.round(cx2 / 0.55) + Math.round(cz / 0.55)) % 3 ? '#e8b23a' : '#d9365c';
+        ctx.beginPath(); ctx.ellipse(q.x, q.y, 0.09 * q.s, 0.03 * q.s, 0, 0, Math.PI * 2); ctx.fill();
+      }
     }
-    // approach: a lighter sheet in front of the foul line
-    floorQuad(-C.LANE_HALF, C.LANE_HALF, nearZ, Math.max(nearZ, -0.02), '#8a6243');
-    // depth: the far end of the paper sinks into shadow
-    const fz = proj(0, 0, C.PIT_Z), nz = proj(0, 0, Math.max(z0, 2));
-    if (fz && nz) { const sg = ctx.createLinearGradient(0, nz.y, 0, fz.y); sg.addColorStop(0, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,0.55)'); floorQuad(-C.LANE_HALF, C.LANE_HALF, Math.max(z0, 2), C.PIT_Z, sg); }
-    // neon reflection pooled under the sign
-    const rf0 = proj(0, 0, C.HEAD_Z - 4);
-    if (rf0) {
-      ctx.globalAlpha = 0.08; floorQuad(-C.LANE_HALF, C.LANE_HALF, C.HEAD_Z - 4, C.PIT_Z, COL.PINK); ctx.globalAlpha = 1;
+    // neighbouring lanes with their own racks, then ours
+    for (const k of [-2, 2, -1, 1]) {
+      const ox = k * LANE_GAP;
+      laneSurface(ox, false, nearZ);
+      quad3([[ox - C.GUTTER_OUT - 0.14, 0.02, Math.max(nearZ, 0)], [ox - C.GUTTER_OUT, 0.02, Math.max(nearZ, 0)], [ox - C.GUTTER_OUT, 0.02, C.PIT_Z], [ox - C.GUTTER_OUT - 0.14, 0.02, C.PIT_Z]], '#5a3a2a');
+      for (let i = 9; i >= 0; i--) pinShape(ox + P.SPOTS[i].x, P.SPOTS[i].z, 1.05);
     }
+    // the capping between lanes
+    [-1, 1].forEach(sd => floorQuad(sd * C.GUTTER_OUT, sd * (LANE_GAP - C.GUTTER_OUT), Math.max(nearZ, 0), C.PIT_Z, '#4a3022'));
+    laneSurface(0, true, nearZ);
+    floorQuad(-C.LANE_HALF, C.LANE_HALF, nearZ, Math.max(nearZ, -0.02), '#efe4ca');
     // foul line, dots, arrows
-    floorQuad(-C.GUTTER_OUT, C.GUTTER_OUT, -0.015, 0.015, COL.PINK);
+    floorQuad(-LANE_GAP * 2.5, LANE_GAP * 2.5, -0.015, 0.015, '#9b2c3a');
     const bw = 2 * C.LANE_HALF / 39;
     [3, 5, 8, 11, 14].forEach(b => [1, -1].forEach(sd => {
       const p = proj(sd * (C.LANE_HALF - b * bw), 0, 2.13); if (!p) return;
@@ -1266,12 +1342,21 @@ window.DEGEN_ROSTER = [
     const zs = Math.max(-4.6, S.camZ + 0.3);
     line3(-C.GUTTER_OUT, 0.02, zs, -C.GUTTER_OUT, 0.02, C.PIT_Z, COL.PINK, 2, 10);
     line3(C.GUTTER_OUT, 0.02, zs, C.GUTTER_OUT, 0.02, C.PIT_Z, COL.CYAN, 2, 10);
-    // kickback walls
-    [-1, 1].forEach(sd => {
-      const q0 = proj(sd * C.GUTTER_OUT, 0, C.KICK_Z), q1 = proj(sd * C.GUTTER_OUT, 0, BACK_Z), q2 = proj(sd * C.GUTTER_OUT, 0.55, BACK_Z), q3 = proj(sd * C.GUTTER_OUT, 0.55, C.KICK_Z);
-      if (q0 && q1 && q2 && q3) poly([q0, q1, q2, q3], '#16121b');
-      line3(sd * C.GUTTER_OUT, 0.5, C.KICK_Z, sd * C.GUTTER_OUT, 0.5, BACK_Z, sd < 0 ? COL.PINK : COL.CYAN, 2, 8);
-    });
+    // neon trim on our kickbacks
+    [-1, 1].forEach(sd => line3(sd * C.GUTTER_OUT, 0.5, C.KICK_Z, sd * C.GUTTER_OUT, 0.5, BACK_Z, sd < 0 ? COL.PINK : COL.CYAN, 2, 8));
+    drawBallReturn();
+    // overhead score screens hanging over each lane, cut from black card with a cream face
+    for (let k = -2; k <= 2; k++) {
+      const ox = k * LANE_GAP, z = 6;
+      const a = proj(ox - 0.42, 3.05, z), b = proj(ox + 0.42, 2.55, z), r0 = proj(ox, 3.6, z), r1 = proj(ox, 3.05, z);
+      if (!a || !b || b.x - a.x < 6) continue;
+      ctx.strokeStyle = '#120c16'; ctx.lineWidth = Math.max(1, 0.02 * a.s); ctx.beginPath(); if (r0 && r1) { ctx.moveTo(r0.x, r0.y); ctx.lineTo(r1.x, r1.y); } ctx.stroke();
+      ctx.fillStyle = '#120c16'; ctx.fillRect(a.x - 3, a.y - 3, b.x - a.x + 6, b.y - a.y + 6);
+      ctx.fillStyle = k === 0 ? '#1c3b4a' : '#2a2433'; ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.fillStyle = k === 0 ? COL.CYAN : '#8a8172'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '400 ' + ((b.y - a.y) * 0.32).toFixed(1) + 'px Bungee, Impact, sans-serif';
+      ctx.fillText(k === 0 ? 'LANE ' + OUR_LANE : ['OUT OF ORDER', 'CLOSED', '', 'NO REFUNDS', 'CASH ONLY'][k + 2], (a.x + b.x) / 2, (a.y + b.y) / 2);
+    }
   }
 
   // ---- pins and ball -------------------------------------------------------------
