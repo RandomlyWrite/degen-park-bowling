@@ -597,11 +597,87 @@ import { createHmac, randomBytes } from 'node:crypto';
     rat: ['Squeak. That means pay me.', 'Squeak.', 'I live here. You\'re the pest.'],
   };
 
+  // ---- the feelings wheel (Gloria Willcox style): core feeling -> middle ring -> outer ring ----
+  // After every ball the bowler's own bubble names how they feel, picked from the wheel to fit the result.
+  const WHEEL = {
+    happy: { Playful: ['Aroused', 'Cheeky'], Content: ['Free', 'Joyful'], Interested: ['Curious', 'Inquisitive'], Proud: ['Successful', 'Confident'],
+      Accepted: ['Respected', 'Valued'], Powerful: ['Courageous', 'Creative'], Peaceful: ['Loving', 'Thankful'], Trusting: ['Sensitive', 'Intimate'], Optimistic: ['Hopeful', 'Inspired'] },
+    sad: { Lonely: ['Isolated', 'Abandoned'], Vulnerable: ['Victimized', 'Fragile'], Despair: ['Grief', 'Powerless'], Guilty: ['Ashamed', 'Remorseful'],
+      Depressed: ['Inferior', 'Empty'], Hurt: ['Embarrassed', 'Disappointed'] },
+    angry: { 'Let down': ['Betrayed', 'Resentful'], Humiliated: ['Disrespected', 'Ridiculed'], Bitter: ['Indignant', 'Violated'], Mad: ['Furious', 'Jealous'],
+      Aggressive: ['Provoked', 'Hostile'], Frustrated: ['Infuriated', 'Annoyed'], Distant: ['Withdrawn', 'Numb'], Critical: ['Skeptical', 'Dismissive'] },
+    fearful: { Scared: ['Helpless', 'Frightened'], Anxious: ['Overwhelmed', 'Worried'], Insecure: ['Inadequate', 'Inferior'], Weak: ['Worthless', 'Insignificant'],
+      Rejected: ['Excluded', 'Persecuted'], Threatened: ['Nervous', 'Exposed'] },
+    surprised: { Startled: ['Shocked', 'Dismayed'], Confused: ['Disillusioned', 'Perplexed'], Amazed: ['Astonished', 'Awe'], Excited: ['Eager', 'Energetic'] },
+    disgusted: { Disapproving: ['Judgmental', 'Embarrassed'], Disappointed: ['Appalled', 'Revolted'], Awful: ['Nauseated', 'Detestable'], Repelled: ['Horrified', 'Hesitant'] },
+    bad: { Bored: ['Indifferent', 'Apathetic'], Busy: ['Pressured', 'Rushed'], Stressed: ['Overwhelmed', 'Out of control'], Tired: ['Sleepy', 'Unfocused'] },
+  };
+  // [core, wheel word (middle or outer ring), what the bowler says]
+  const MOOD = {
+    strike: [['happy', 'Confident', 'Write that down before it wears off.'], ['happy', 'Successful', 'First time for everything.'],
+      ['happy', 'Powerful', 'Somebody clip that and send it to my ex.'], ['happy', 'Cheeky', 'Skill. Don\'t look it up.'],
+      ['surprised', 'Astonished', 'Mostly that it worked.'], ['surprised', 'Energetic', 'That\'s the most cardio I\'ve done all year.'],
+      ['happy', 'Inspired', 'Variance finally paid me back.'], ['happy', 'Valued', 'The pins respect me now. Briefly.']],
+    gutter: [['angry', 'Ridiculed', 'The gutter has a better reputation than me.'], ['angry', 'Humiliated', 'Chat, that didn\'t happen.'],
+      ['sad', 'Embarrassed', 'I meant that. It\'s for content.'], ['angry', 'Betrayed', 'The lane is rigged. I can feel it.'],
+      ['fearful', 'Exposed', 'Everyone saw that. Everyone.'], ['fearful', 'Worthless', 'Like my last airdrop.'],
+      ['angry', 'Numb', 'I don\'t even feel the shame anymore.'], ['angry', 'Infuriated', 'That ball had one job.']],
+    miss: [['sad', 'Empty', 'Same as the ten pins I didn\'t touch.'], ['fearful', 'Insignificant', 'The pins didn\'t even notice me.'],
+      ['surprised', 'Disillusioned', 'I thought I was good at this.'], ['sad', 'Powerless', 'The ball slipped. So did my will to live.'],
+      ['bad', 'Apathetic', 'Nobody saw that. Right?'], ['surprised', 'Dismayed', 'How do you miss ten things at once?']],
+    split: [['surprised', 'Perplexed', 'Two pins, two zip codes.'], ['angry', 'Frustrated', 'That gap is wider than my losing streak.'],
+      ['angry', 'Annoyed', 'Pick one, they said. I\'ll miss both.'], ['fearful', 'Overwhelmed', 'I\'ve been in worse spots. Mostly at 3am.'],
+      ['angry', 'Skeptical', 'Somebody check the seed on this rack.'], ['fearful', 'Worried', 'Two pins. Easy. Probably. Maybe.']],
+    few: [['fearful', 'Inadequate', 'Min bet energy.'], ['sad', 'Disappointed', 'Warming up. Like my wallet before payday.'],
+      ['bad', 'Indifferent', 'I\'m pacing myself.'], ['bad', 'Unfocused', 'I was thinking about my bankroll.'],
+      ['fearful', 'Insecure', 'Was that a throw or a cry for help?'], ['angry', 'Resentful', 'Those pins are laughing. I can tell.']],
+    some: [['happy', 'Content', 'Half a revenge is still revenge.'], ['disgusted', 'Hesitant', 'That counts. Mostly.'],
+      ['angry', 'Distant', 'I\'ll be in the snack bar.'], ['happy', 'Hopeful', 'Partial payout, full delusion.'],
+      ['happy', 'Curious', 'What happens if I actually aim?'], ['sad', 'Remorseful', 'Should have bet the under on myself.']],
+    nine: [['angry', 'Jealous', 'That last pin has more stability than me.'], ['angry', 'Hostile', 'That last pin owes me money.'],
+      ['angry', 'Provoked', 'It\'s staring at me.'], ['surprised', 'Eager', 'One more. Always one more.'],
+      ['bad', 'Pressured', 'Spare or shame. No middle.'], ['happy', 'Optimistic', 'Nine is basically ten if you squint.']],
+    spare: [['happy', 'Thankful', 'Broke even. Calling it a win.'], ['happy', 'Free', 'Cleaned up my own mess. Growth.'],
+      ['happy', 'Respected', 'A spare is still a paycheck.'], ['happy', 'Courageous', 'Went back for the leftovers.'],
+      ['happy', 'Joyful', 'Participation trophy. I\'ll take it.'], ['happy', 'Hopeful', 'Recovered. Like a real one.']],
+    open: [['angry', 'Let down', 'Close isn\'t a score, apparently.'], ['angry', 'Disrespected', 'One pin stayed up just to spite me.'],
+      ['sad', 'Guilty', 'Left money on the table. As usual.'], ['sad', 'Fragile', 'Don\'t talk to me for one frame.'],
+      ['bad', 'Stressed', 'I\'ll get it back next frame. Famous last words.'], ['angry', 'Dismissive', 'Pins are a social construct.'],
+      ['bad', 'Tired', 'Open frame. Open wound.']],
+  };
+  // where a word sits on the wheel: [core, middle, outer] (outer is null for a middle-ring word)
+  function wheelPath(core, word) {
+    const ring = WHEEL[core] || {};
+    if (ring[word]) return [core, word, null];
+    for (const mid in ring) if (ring[mid].includes(word)) return [core, mid, word];
+    return [core, word, null];
+  }
+  // each result gets a shuffled deck, so a mood line never repeats until every line for that result has come up
+  const decks = {};
+  function draw(kind) {
+    const list = MOOD[kind] || MOOD.open;
+    let d = decks[kind];
+    if (!d || !d.length) {
+      const last = d && d.last;
+      d = list.map((_, i) => i).sort(() => Math.random() - 0.5);
+      if (d.length > 1 && d[d.length - 1] === last) d.unshift(d.pop()); // no back-to-back repeat across reshuffles
+      decks[kind] = d;
+    }
+    const i = d.pop(); d.last = i;
+    return list[i];
+  }
+  function mood(kind) {
+    const [core, word, text] = draw(kind);
+    const path = wheelPath(core, word);
+    return { core, word, path: path.filter(Boolean), text };
+  }
+
   function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
   function fill(s, name) { return s.split('{name}').join(name); }
   const api = {
     heckle: (kind, name) => fill(pick(HECKLE[kind] || HECKLE.open), name),
     self: kind => pick(SELF[kind] || SELF.open),
+    mood, wheelPath,
     handoff: () => pick(HANDOFF),
     lead: name => fill(pick(LEAD), name),
     elim: name => fill(pick(ELIM), name),
@@ -611,7 +687,7 @@ import { createHmac, randomBytes } from 'node:crypto';
     stand: name => fill(pick(STAND), name), dodge: () => pick(DODGE),
     prop: (id, name) => fill(pick(PROP[id] || PROP.rat), name),
     propPoke: (id, name) => fill(pick(PROP_POKE[id] || PROP_POKE.rat), name),
-    HECKLE, SELF, TAUNT, PROP,
+    HECKLE, SELF, TAUNT, PROP, WHEEL, MOOD,
   };
   if (false) module.exports = api;
   else root.DegenLines = api;
@@ -748,7 +824,8 @@ function doThrow(g, thrIn, auto) {
   else {
     const quiet = (k === 'open' || k === 'some') && r() < 0.45;
     if (others.length && !quiet) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
-    if (!quiet || !others.length) lines.push({ who: me, text: T.self(k), where: 's' });
+    const md = T.mood(k); // the bowler always says how they feel, straight off the feelings wheel
+    lines.push({ who: me, text: md.text, where: 's', mood: md.path });
   }
   sim.props.forEach(id => lines.push({ who: others.length ? rnd(others, r) : me, text: T.prop(id, p.name), where: 'h' }));
   if (g.streak[me] === 3 && others.length) lines.push({ who: rnd(others, r), text: T.turkey(p.name), where: 'h' });
