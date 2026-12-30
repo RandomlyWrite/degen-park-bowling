@@ -538,15 +538,15 @@ import { createHmac, randomBytes } from 'node:crypto';
   };
   const PERK_ORDER = ['heavy', 'hook', 'steady', 'magnet', 'hustler', 'wobble', 'sniper', 'chaos'];
   // a fixed perk per degen (the same table on the phone and the server); an unknown slug gets one from its name
-  const CAST_PERKS = {
-    heavy: 'adam clariza jessica luckylady sib',
-    hook: 'alex corn jhonny martin sin',
-    steady: 'ayebae cryptodiva kham michelle spitfire',
-    magnet: 'bandi cscore klopp mopp starr',
-    hustler: 'bender dicey kyro nasty sunny',
-    wobble: 'brad esi lazerpussy ren vibe',
-    sniper: 'cait fruitblood lokusjay rivermama',
-    chaos: 'cam hazey loveme runutz',
+  const CAST_PERKS = { // hand-picked Dec 30 from each degen's picture
+    heavy: 'kyro bender klopp spitfire alex',             // the big, the bearded, the bear, the one with the cigarette
+    hook: 'kham starr bandi jessica jhonny',              // curly tail, drummer's swing, rockstar hair, curls
+    steady: 'fruitblood michelle mopp ayebae',            // glasses, braces and calm faces
+    magnet: 'corn cam martin hazey adam',                 // the ones everybody aims at anyway
+    hustler: 'cscore cryptodiva sunny lokusjay dicey',    // laptop, crypto, a hand of cards, a phone, a gambler's hat
+    wobble: 'vibe loveme brad luckylady sib',             // drink in hand, or looks like it
+    sniper: 'lazerpussy ren rivermama clariza',           // laser focus, dead stares, shades
+    chaos: 'esi cait runutz sin nasty',                   // unicorn onesie, rainbow hair, green hair, bleached spikes
   };
   const PERK_OF = {};
   Object.keys(CAST_PERKS).forEach(id => CAST_PERKS[id].split(' ').forEach(sl => { PERK_OF[sl] = id; }));
