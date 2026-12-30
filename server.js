@@ -70,7 +70,7 @@ import { createHmac, randomBytes } from 'node:crypto';
       spin: thr.spin, hookMul: thr.hookMul || 1, gutter: false, inPit: false, roll: 0, y: C.BALL_R };
     // now and then one pin gets nervous and steps out of the way (seeded, so online replays match)
     let dodge = null;
-    if (pins.length > 1 && rand() < C.DODGE_CHANCE) {
+    if (pins.length > 1 && rand() < (Number.isFinite(thr.dodge) ? thr.dodge : C.DODGE_CHANCE)) { // a perk can change the odds
       const p = pins[Math.floor(rand() * pins.length)];
       dodge = { id: p.id, left: 0.26, dir: 0, fired: false, trig: C.HEAD_Z - 2.4 - rand() * 1.2 };
     }
@@ -523,7 +523,52 @@ import { createHmac, randomBytes } from 'node:crypto';
     return s.some(r => r.idx !== idx && r.total > me.max);
   }
 
-  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated };
+  /* Degen perks (Dec 30): every degen has one quirk, an upside with a catch.
+     Throw effects are applied by whoever rolls the ball (the phone offline, the server online), so a replay of ev.thr matches.
+     Aim effects (aim, spot) only change how fast the tap markers sweep on the bowler's phone. */
+  const PERKS = {
+    heavy:   { name: 'Heavy Bag',     up: 'Ball rolls faster and hits harder',  catch: 'Aim arrow swings faster',        speed: 1.12, aim: 1.2 },
+    hook:    { name: 'Natural Hook',  up: 'Every ball curls toward the pocket', catch: 'Rolls a little slower',          speed: 0.96, spin: 0.12 },
+    steady:  { name: 'Steady Hands',  up: 'Spot slider moves slower',           catch: 'Swipes can\'t hook',             spot: 0.75, hookMul: 0 },
+    magnet:  { name: 'Pin Magnet',    up: 'Pins never dodge them',              catch: 'The bench heckles them extra',   dodge: 0, heckle: 2 },
+    hustler: { name: 'Side Hustler',  up: 'Sideshow hits pay double',           catch: 'Rolls a little slower',          speed: 0.95, side: 2 },
+    wobble:  { name: 'Wobbly Wrist',  up: 'Aim arrow swings slower',            catch: 'Ball drifts a hair off line',    aim: 0.75, drift: 0.012 },
+    sniper:  { name: 'Sniper',        up: 'Spot and aim both sweep slower',     catch: 'Pins dodge them twice as often', spot: 0.85, aim: 0.85, dodge: 0.5 },
+    chaos:   { name: 'Chaos Agent',   up: 'Ball rolls faster',                  catch: 'Pins dodge them more',           speed: 1.08, dodge: 0.4 },
+  };
+  const PERK_ORDER = ['heavy', 'hook', 'steady', 'magnet', 'hustler', 'wobble', 'sniper', 'chaos'];
+  // a fixed perk per degen (the same table on the phone and the server); an unknown slug gets one from its name
+  const CAST_PERKS = {
+    heavy: 'adam clariza jessica luckylady sib',
+    hook: 'alex corn jhonny martin sin',
+    steady: 'ayebae cryptodiva kham michelle spitfire',
+    magnet: 'bandi cscore klopp mopp starr',
+    hustler: 'bender dicey kyro nasty sunny',
+    wobble: 'brad esi lazerpussy ren vibe',
+    sniper: 'cait fruitblood lokusjay rivermama',
+    chaos: 'cam hazey loveme runutz',
+  };
+  const PERK_OF = {};
+  Object.keys(CAST_PERKS).forEach(id => CAST_PERKS[id].split(' ').forEach(sl => { PERK_OF[sl] = id; }));
+  function perkId(slug) {
+    if (PERK_OF[slug]) return PERK_OF[slug];
+    let h = 0; for (const ch of String(slug)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return PERK_ORDER[h % PERK_ORDER.length];
+  }
+  function perkFor(slug) { const id = perkId(slug); return Object.assign({ id }, PERKS[id]); }
+  /* change a throw by the bowler's perk. rand is only used for drift, and only when the perk has drift. */
+  function applyPerk(slug, thr, rand) {
+    const k = perkFor(slug), t = Object.assign({}, thr);
+    if (k.speed) t.speed = +(t.speed * k.speed).toFixed(4);
+    if (k.spin) t.spin = Math.max(-1, Math.min(1, (t.spin || 0) + k.spin));
+    if (k.hookMul !== undefined) t.hookMul = k.hookMul;
+    if (k.drift) t.angle = +((t.angle || 0) + (rand() * 2 - 1) * k.drift).toFixed(5);
+    if (k.dodge !== undefined) t.dodge = k.dodge;
+    t.perk = k.id;
+    return t;
+  }
+
+  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk };
   if (false) module.exports = api;
   else root.DegenMatch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -813,17 +858,19 @@ function doThrow(g, thrIn, auto) {
   const c = (v, a, b, d) => Math.max(a, Math.min(b, Number.isFinite(+v) ? +v : d));
   const thr = { x: c(thrIn.x, -0.44, 0.44, 0), speed: c(thrIn.speed, 5.2, 10.2, 7), angle: c(thrIn.angle, -0.09, 0.09, 0), spin: c(thrIn.spin, -1, 1, 0), hookMul: 1, phase: c(thrIn.phase, 0, 0.9999, 0) };
   const seed = (Math.random() * 2 ** 31) | 0, r = mulberry(seed ^ 0x51ed);
+  Object.assign(thr, M.applyPerk(p.slug, thr, r)); // degen perks: the server rolls the ball, so it applies the bowler's perk
   const before = p.game.standing.slice();
   const leadBefore = leaderIdx(m);
   const sim = P.simulate(before, thr, mulberry(seed));
   const res = M.recordBall(m, sim.knocked, { gutter: sim.gutter });
-  p.side = (p.side || 0) + sim.side;
+  p.side = (p.side || 0) + sim.side * (M.perkFor(p.slug).side || 1);
   g.streak[me] = res.kind === 'strike' ? g.streak[me] + 1 : 0;
   const k = res.kind, others = m.players.map((_, i) => i).filter(i => i !== me), lines = [];
   if (auto) lines.push({ who: others.length ? rnd(others, r) : me, text: 'AFK. The house bowled for ' + p.name + '.', where: 'h' });
   else {
     const quiet = (k === 'open' || k === 'some') && r() < 0.45;
     if (others.length && !quiet) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
+    if (others.length && M.perkFor(p.slug).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
     const md = T.mood(k); // the bowler always says how they feel, straight off the feelings wheel
     lines.push({ who: me, text: md.text, where: 's', mood: md.path });
   }

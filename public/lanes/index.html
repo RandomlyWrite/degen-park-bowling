@@ -203,6 +203,14 @@
   #who:empty { display: none; }
   /* bubbles */
   .bub { --pc: #1f1a24; }
+  /* degen perks */
+  .pc small.pk { display: block; font: 700 11px var(--body); letter-spacing: .05em; text-transform: uppercase; color: var(--gold); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hoperk { display: inline-flex; flex-direction: column; gap: 1px; margin: 6px auto 2px; padding: 6px 12px 7px; background: #120c16; border: 2px solid var(--gold); border-radius: 4px 9px 5px 8px;
+    box-shadow: 3px 4px 0 rgba(0,0,0,.6); transform: rotate(-1deg); font: 600 14px var(--body); text-align: left; }
+  .hoperk b { font: 400 15px var(--head); color: var(--gold); text-shadow: 0 0 8px rgba(255,200,61,.5); }
+  .hoperk span:first-of-type { color: var(--lime); } .hoperk span:last-of-type { color: #ff8a9a; }
+  .hoperk:empty { display: none; }
+  #who i.wk { display: block; font: 700 11px var(--body); font-style: normal; letter-spacing: .05em; text-transform: uppercase; color: var(--gold); }
   /* feelings-wheel tag in the bowler's bubble */
   .bub .md { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin: 1px 0 3px; font: 700 11px var(--body); letter-spacing: .06em; text-transform: uppercase; }
   .bub .md b { font-weight: 700; color: var(--dim); }
@@ -277,6 +285,7 @@
   <div class="lbl">Pass the phone to</div>
   <img id="hoimg" alt="">
   <div class="big" id="honame"></div>
+  <div class="hoperk" id="hoperk"></div>
   <div class="fno" id="hofno"></div>
   <div class="q" id="hoq"></div>
   <button class="btn" id="hogo">I'm up</button>
@@ -534,7 +543,7 @@ window.DEGEN_ROSTER = [
       spin: thr.spin, hookMul: thr.hookMul || 1, gutter: false, inPit: false, roll: 0, y: C.BALL_R };
     // now and then one pin gets nervous and steps out of the way (seeded, so online replays match)
     let dodge = null;
-    if (pins.length > 1 && rand() < C.DODGE_CHANCE) {
+    if (pins.length > 1 && rand() < (Number.isFinite(thr.dodge) ? thr.dodge : C.DODGE_CHANCE)) { // a perk can change the odds
       const p = pins[Math.floor(rand() * pins.length)];
       dodge = { id: p.id, left: 0.26, dir: 0, fired: false, trig: C.HEAD_Z - 2.4 - rand() * 1.2 };
     }
@@ -989,7 +998,52 @@ window.DEGEN_ROSTER = [
     return s.some(r => r.idx !== idx && r.total > me.max);
   }
 
-  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated };
+  /* Degen perks (Dec 30): every degen has one quirk, an upside with a catch.
+     Throw effects are applied by whoever rolls the ball (the phone offline, the server online), so a replay of ev.thr matches.
+     Aim effects (aim, spot) only change how fast the tap markers sweep on the bowler's phone. */
+  const PERKS = {
+    heavy:   { name: 'Heavy Bag',     up: 'Ball rolls faster and hits harder',  catch: 'Aim arrow swings faster',        speed: 1.12, aim: 1.2 },
+    hook:    { name: 'Natural Hook',  up: 'Every ball curls toward the pocket', catch: 'Rolls a little slower',          speed: 0.96, spin: 0.12 },
+    steady:  { name: 'Steady Hands',  up: 'Spot slider moves slower',           catch: 'Swipes can\'t hook',             spot: 0.75, hookMul: 0 },
+    magnet:  { name: 'Pin Magnet',    up: 'Pins never dodge them',              catch: 'The bench heckles them extra',   dodge: 0, heckle: 2 },
+    hustler: { name: 'Side Hustler',  up: 'Sideshow hits pay double',           catch: 'Rolls a little slower',          speed: 0.95, side: 2 },
+    wobble:  { name: 'Wobbly Wrist',  up: 'Aim arrow swings slower',            catch: 'Ball drifts a hair off line',    aim: 0.75, drift: 0.012 },
+    sniper:  { name: 'Sniper',        up: 'Spot and aim both sweep slower',     catch: 'Pins dodge them twice as often', spot: 0.85, aim: 0.85, dodge: 0.5 },
+    chaos:   { name: 'Chaos Agent',   up: 'Ball rolls faster',                  catch: 'Pins dodge them more',           speed: 1.08, dodge: 0.4 },
+  };
+  const PERK_ORDER = ['heavy', 'hook', 'steady', 'magnet', 'hustler', 'wobble', 'sniper', 'chaos'];
+  // a fixed perk per degen (the same table on the phone and the server); an unknown slug gets one from its name
+  const CAST_PERKS = {
+    heavy: 'adam clariza jessica luckylady sib',
+    hook: 'alex corn jhonny martin sin',
+    steady: 'ayebae cryptodiva kham michelle spitfire',
+    magnet: 'bandi cscore klopp mopp starr',
+    hustler: 'bender dicey kyro nasty sunny',
+    wobble: 'brad esi lazerpussy ren vibe',
+    sniper: 'cait fruitblood lokusjay rivermama',
+    chaos: 'cam hazey loveme runutz',
+  };
+  const PERK_OF = {};
+  Object.keys(CAST_PERKS).forEach(id => CAST_PERKS[id].split(' ').forEach(sl => { PERK_OF[sl] = id; }));
+  function perkId(slug) {
+    if (PERK_OF[slug]) return PERK_OF[slug];
+    let h = 0; for (const ch of String(slug)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return PERK_ORDER[h % PERK_ORDER.length];
+  }
+  function perkFor(slug) { const id = perkId(slug); return Object.assign({ id }, PERKS[id]); }
+  /* change a throw by the bowler's perk. rand is only used for drift, and only when the perk has drift. */
+  function applyPerk(slug, thr, rand) {
+    const k = perkFor(slug), t = Object.assign({}, thr);
+    if (k.speed) t.speed = +(t.speed * k.speed).toFixed(4);
+    if (k.spin) t.spin = Math.max(-1, Math.min(1, (t.spin || 0) + k.spin));
+    if (k.hookMul !== undefined) t.hookMul = k.hookMul;
+    if (k.drift) t.angle = +((t.angle || 0) + (rand() * 2 - 1) * k.drift).toFixed(5);
+    if (k.dodge !== undefined) t.dodge = k.dodge;
+    t.perk = k.id;
+    return t;
+  }
+
+  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DegenMatch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1738,7 +1792,8 @@ window.DEGEN_ROSTER = [
   function resetTap() { S.tap = { stage: 0, t: Math.random() * 6, manual: false, angle: 0, curve: 0 }; }
   function updTap(dt) {
     const tp = S.tap; if (!tp || S.mode !== 'aim') return;
-    tp.t += dt;
+    const pk = curPerk();
+    tp.t += dt * (tp.stage === 0 ? (pk.spot || 1) : (pk.aim || 1)); // perks speed up or slow down the sweep
     if (tp.stage === 0 && !tp.manual) S.aimX = 0.42 * Math.sin(tp.t * 1.7);
     else if (tp.stage === 1) tp.angle = 0.04 * Math.sin(tp.t * 2.6);
   }
@@ -1749,6 +1804,9 @@ window.DEGEN_ROSTER = [
     const speed = 8.3 + (Math.random() - 0.5) * 0.5;
     throwBall({ x: S.aimX, speed, angle: tp.angle, spin: 0, hookMul: 1, phase: S.showT / C.SHOW_LOOP });
   }
+  // the perk of whoever is bowling (degen perks, Dec 30)
+  function curPerk() { const p = S.match && S.match.players[S.bowler]; return p ? M.perkFor(p.slug) : {}; }
+  function perkLine(slug) { const k = M.perkFor(slug); return k.name + ': ' + k.up.toLowerCase() + '. ' + k.catch + '.'; }
   function propSlug(i) { return (S.propSlugs && S.propSlugs[i]) || ROSTER[ROSTER.length - 1 - i].slug; }
   function propName(i) { return (BY[propSlug(i)] || {}).name || 'the drunk'; }
 
@@ -2037,7 +2095,7 @@ window.DEGEN_ROSTER = [
     fillSheet(sh, p.game.rolls, p.game.over ? -1 : p.game.frame);
     const g = p.game;
     const ball = g.over ? '' : 'Frame ' + (g.frame + 1) + ' \u00b7 Ball ' + (g.frameRolls[g.frame].length + 1);
-    $('who').innerHTML = '<b>' + esc(p.name) + '</b>' + ball;
+    $('who').innerHTML = '<b>' + esc(p.name) + '</b>' + ball + '<i class="wk">' + esc(M.perkFor(p.slug).name) + '</i>';
     $('strip').innerHTML = m.players.length < 2 ? '' : m.players.map((q, i) =>
       '<div class="chip' + (i === me ? ' on' : '') + '" style="--c:' + COLORS[i] + '"><img src="' + thumb(q.slug) + '" alt=""><span class="cn">' + esc(q.name) +
       '</span><span class="ct">' + M.total(q) + '</span></div>').join('');
@@ -2128,7 +2186,7 @@ window.DEGEN_ROSTER = [
       const at = pickTaken ? pickTaken.indexOf(r.slug) : S.lineup.indexOf(r.slug), mine = at === i, taken = at >= 0 && !mine;
       return '<button class="pc' + (taken ? ' taken' : '') + (mine ? ' mine' : '') + '" data-slug="' + r.slug + '"' + (taken ? ' disabled' : '') +
         ' style="--c:' + (at >= 0 ? COLORS[at] : COLORS[i]) + '">' + (at >= 0 ? '<i>P' + (at + 1) + '</i>' : '') +
-        '<img src="' + thumb(r.slug) + '" alt="" loading="lazy"><div>' + esc(r.name) + '</div></button>';
+        '<img src="' + thumb(r.slug) + '" alt="" loading="lazy"><div>' + esc(r.name) + '</div><small class="pk" title="' + esc(perkLine(r.slug)) + '">' + esc(M.perkFor(r.slug).name) + '</small></button>';
     }).join('');
     $('picker').classList.add('on'); $('picker').scrollTop = 0;
   }
@@ -2172,6 +2230,7 @@ window.DEGEN_ROSTER = [
     $('handoff').style.setProperty('--c', col);
     $('hoimg').src = thumb(p.slug);
     $('honame').textContent = p.name;
+    const hk = M.perkFor(p.slug); $('hoperk').innerHTML = '<b>' + esc(hk.name) + '</b><span>+ ' + esc(hk.up) + '</span><span>\u2212 ' + esc(hk.catch) + '</span>';
     $('hofno').textContent = p.game.frame === 9 ? 'Frame 10. Last chance.' : 'Frame ' + (p.game.frame + 1);
     $('hoq').textContent = first ? 'You\'re up first. ' + T.handoff() : T.handoff();
     $('hostand').innerHTML = first ? '' : standRows(M.standings(m));
@@ -2202,6 +2261,7 @@ window.DEGEN_ROSTER = [
   function throwBall(thr) {
     if (API.onThrow) { API.onThrow(thr); return; }
     const p = M.current(S.match);
+    thr = M.applyPerk(p.slug, thr, Math.random);
     S.startStanding = p.game.standing.slice();
     S.world = P.createRoll(S.startStanding, thr);
     S.ballColor = curColor();
@@ -2256,7 +2316,7 @@ window.DEGEN_ROSTER = [
     const knocked = P.knockedIds(w);
     const standingNow = S.startStanding.map((v, i) => v && !knocked.includes(i));
     const res = M.recordBall(m, knocked, { gutter: w.ball.gutter });
-    p.side = (p.side || 0) + P.propPoints(w.propHits);
+    p.side = (p.side || 0) + P.propPoints(w.propHits) * (M.perkFor(p.slug).side || 1);
     S.result = res;
     S.streak[me] = res.kind === 'strike' ? S.streak[me] + 1 : 0;
     // keep the HUD on the player who just threw until the turn hands over
@@ -2270,6 +2330,7 @@ window.DEGEN_ROSTER = [
     const others = m.players.map((_, i) => i).filter(i => i !== me);
     const quiet = (k === 'open' || k === 'some') && Math.random() < 0.45;
     if (others.length && !quiet) lines.push({ who: rnd(others), text: T.heckle(k, p.name), where: 'h' });
+    if (others.length && M.perkFor(p.slug).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others), text: T.heckle(k, p.name), where: 'h' }); // Pin Magnet's catch
     const md = T.mood(k); // the bowler always says how they feel, straight off the feelings wheel
     lines.push({ who: me, text: md.text, where: 's', mood: md.path });
     w.propHits.forEach(id => lines.push({ who: others.length ? rnd(others) : me, text: T.prop(id, p.name), where: 'h' }));
