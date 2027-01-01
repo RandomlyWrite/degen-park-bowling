@@ -726,7 +726,19 @@ import { createHmac, randomBytes } from 'node:crypto';
     return { core, word, path: path.filter(Boolean), text };
   }
 
-  function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
+  // every list is dealt like a shuffled deck, so a line never comes back until the rest of its list has been used
+  const dealt = new Map();
+  function pick(list) {
+    if (list.length < 2) return list[0];
+    let d = dealt.get(list);
+    if (!d || !d.length) {
+      const last = d && d.last;
+      d = list.map((_, i) => i).sort(() => Math.random() - 0.5);
+      if (d[d.length - 1] === last) d.unshift(d.pop());
+      dealt.set(list, d);
+    }
+    const i = d.pop(); d.last = i; return list[i];
+  }
   function fill(s, name) { return s.split('{name}').join(name); }
   const api = {
     heckle: (kind, name) => fill(pick(HECKLE[kind] || HECKLE.open), name),

@@ -1212,7 +1212,19 @@ window.DEGEN_ROSTER = [
     return { core, word, path: path.filter(Boolean), text };
   }
 
-  function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
+  // every list is dealt like a shuffled deck, so a line never comes back until the rest of its list has been used
+  const dealt = new Map();
+  function pick(list) {
+    if (list.length < 2) return list[0];
+    let d = dealt.get(list);
+    if (!d || !d.length) {
+      const last = d && d.last;
+      d = list.map((_, i) => i).sort(() => Math.random() - 0.5);
+      if (d[d.length - 1] === last) d.unshift(d.pop());
+      dealt.set(list, d);
+    }
+    const i = d.pop(); d.last = i; return list[i];
+  }
   function fill(s, name) { return s.split('{name}').join(name); }
   const api = {
     heckle: (kind, name) => fill(pick(HECKLE[kind] || HECKLE.open), name),
@@ -1689,7 +1701,7 @@ window.DEGEN_ROSTER = [
     pinBody(q, base, base, ph, false, false);
     ctx.restore();
     roundRect(bx.x, bx.y, bx.w, bx.h, 12); ctx.strokeStyle = COL.PINK; ctx.lineWidth = 2; ctx.shadowColor = COL.PINK; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
-    ctx.font = '700 11px "Barlow Condensed", sans-serif'; ctx.fillStyle = COL.PINK; ctx.textBaseline = 'top';
+    ctx.font = '700 11px "Barlow Condensed", sans-serif'; ctx.fillStyle = COL.PINK; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
     ctx.fillText('\u25cf PIN CAM', bx.x + 8, bx.y + 6);
     ctx.restore();
   }
@@ -1829,7 +1841,7 @@ window.DEGEN_ROSTER = [
   // the unlock button: shows while you line up, lights up once you can afford your perk
   function perkButton() {
     const b = $('perkbtn'), m = S.match, p = m && m.players[S.bowler];
-    const show = !!p && S.mode === 'aim' && !S.world && !p.perkOn && (!S.tap || S.tap.stage === 0);
+    const show = !!p && S.mode === 'aim' && !S.world && M.canBuy(p) && (!S.tap || S.tap.stage === 0); // only once it's affordable, so it doesn't sit on the alley all game
     b.hidden = !show; if (!show) return;
     const k = M.perkFor(p.slug), can = M.canBuy(p);
     b.disabled = !can; b.classList.toggle('ready', can);
@@ -1892,6 +1904,7 @@ window.DEGEN_ROSTER = [
   // the bowler, framed in neon in the corner
   function drawBowler() {
     if (!S.match || !['talk', 'sweep', 'watch'].includes(S.mode)) return; // while you bowl, you stand on the lane instead
+    if ($('bs').classList.contains('on')) return; // their own bubble already shows their face, and the card would sit under it
     const p = S.match.players[S.bowler], im = img(p.slug), col = COLORS[S.bowler];
     const size = Math.min(W * 0.26, H * 0.15, 120);
     const mood = S.mode === 'rolling' ? Math.sin(S.t * 40) * 1.5 : Math.sin(S.t * 2.2) * 2;
@@ -1996,7 +2009,7 @@ window.DEGEN_ROSTER = [
     ctx.save();
     ctx.strokeStyle = COL.PINK; ctx.lineWidth = 2.5; ctx.shadowColor = COL.PINK; ctx.shadowBlur = 12; ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.shadowBlur = 0;
     ctx.fillStyle = '#9b2c3a'; ctx.fillRect(r.x + 6, r.y + 6, 74, 18);
-    ctx.font = '700 12px "Barlow Condensed", sans-serif'; ctx.fillStyle = '#ffe8f0'; ctx.textBaseline = 'middle';
+    ctx.font = '700 12px "Barlow Condensed", sans-serif'; ctx.fillStyle = '#ffe8f0'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.fillText('\u25cf PIN CAM', r.x + 12, r.y + 15);
     ctx.restore();
   }
@@ -2302,7 +2315,7 @@ window.DEGEN_ROSTER = [
     $('hoimg').src = thumb(p.slug);
     $('honame').textContent = p.name;
     const hk = M.perkFor(p.slug); $('hoperk').innerHTML = '<b>' + esc(hk.name) + '</b><span>+ ' + esc(hk.up) + '</span><span>\u2212 ' + esc(hk.catch) + '</span>' +
-      '<em>' + (p.perkOn ? 'Unlocked' : 'Locked: ' + (p.pts || 0) + ' of ' + M.PERK_COST + ' points') + '</em>';
+      '<em>' + (p.perkOn ? 'Unlocked' : 'Locked: ' + (p.pts || 0) + ' of ' + M.PERK_COST + ' points. Strikes, spares and side hustle earn them') + '</em>';
     $('hofno').textContent = p.game.frame === 9 ? 'Frame 10. Last chance.' : 'Frame ' + (p.game.frame + 1);
     $('hoq').textContent = first ? 'You\'re up first. ' + T.handoff() : T.handoff();
     $('hostand').innerHTML = first ? '' : standRows(M.standings(m));
