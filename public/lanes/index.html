@@ -2054,8 +2054,8 @@ window.DEGEN_ROSTER = [
       } catch (e) { ac = null; }
       try { if (ac && typeof fetch === 'function') loadSfx(); } catch (e) { /* the synth still works */ }
     };
-    // recorded-style alley sounds (Jan 1 2027): rendered by tools/pin-sfx.py, loaded once; the synth below is the fallback
-    const SFX = { strike: 3, hit: 3, tap: 4, deck: 3 }, buf = {};
+    // real pin recording (Jan 1 2027): Jess's clip, cut into a strike, a smaller hit and single knocks; the synth below is the fallback
+    const SFX = { strike: 1, hit: 1, tap: 3, deck: 2 }, buf = {};
     let lastCrash = -9, lastTap = -9, lastDeck = -9;
     function loadSfx() {
       Object.keys(SFX).forEach(k => { for (let i = 0; i < SFX[k]; i++) {
