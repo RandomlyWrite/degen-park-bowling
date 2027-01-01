@@ -210,7 +210,16 @@
   .hoperk b { font: 400 15px var(--head); color: var(--gold); text-shadow: 0 0 8px rgba(255,200,61,.5); }
   .hoperk span:first-of-type { color: var(--lime); } .hoperk span:last-of-type { color: #ff8a9a; }
   .hoperk:empty { display: none; }
-  #who i.wk { display: block; font: 700 11px var(--body); font-style: normal; letter-spacing: .05em; text-transform: uppercase; color: var(--gold); }
+  #perkbtn { position: fixed; left: 12px; top: calc(var(--sat) + 205px); z-index: 6; max-width: 230px; pointer-events: auto; text-align: left; cursor: pointer;
+    font: 400 14px var(--head); color: var(--dim); background: #120c16; border: 2px dashed #5a5163; border-radius: 4px 9px 5px 8px; padding: 5px 10px 6px;
+    transform: rotate(-1.5deg); box-shadow: 3px 4px 0 rgba(0,0,0,.6); }
+  #perkbtn small { display: block; font: 600 12px var(--body); color: var(--dim); margin-top: 1px; }
+  #perkbtn.ready { color: var(--gold); border: 2px solid var(--gold); box-shadow: 0 0 14px rgba(255,200,61,.45), 3px 4px 0 rgba(0,0,0,.6); animation: perkpulse 1.2s ease-in-out infinite; }
+  #perkbtn.ready small { color: var(--ink); }
+  @keyframes perkpulse { 50% { transform: rotate(-1.5deg) scale(1.04); } }
+  .hoperk em { font: 700 12px var(--body); font-style: normal; color: var(--dim); letter-spacing: .04em; text-transform: uppercase; margin-top: 2px; }
+  #who i.wk.on { color: var(--gold); text-shadow: 0 0 6px rgba(255,200,61,.6); }
+  #who i.wk { display: block; font: 700 11px var(--body); font-style: normal; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
   /* feelings-wheel tag in the bowler's bubble */
   .bub .md { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin: 1px 0 3px; font: 700 11px var(--body); letter-spacing: .06em; text-transform: uppercase; }
   .bub .md b { font-weight: 700; color: var(--dim); }
@@ -239,6 +248,7 @@
   <div id="hudrow"><div id="who"></div><canvas id="rack" width="116" height="100"></canvas></div>
 </div>
 <div id="mph"></div>
+<button id="perkbtn" hidden></button>
 <div id="hint"></div>
 <div class="bub" id="bh"></div>
 <div class="bub" id="bs"></div>
@@ -938,7 +948,7 @@ window.DEGEN_ROSTER = [
   function createMatch(players) {
     if (!Array.isArray(players) || players.length < 1 || players.length > 4) throw new Error('1 to 4 players');
     return {
-      players: players.map(p => ({ slug: p.slug, name: p.name, game: L.newGame(), strikes: 0, spares: 0, gutters: 0 })),
+      players: players.map(p => ({ slug: p.slug, name: p.name, game: L.newGame(), strikes: 0, spares: 0, gutters: 0, pts: 0, perkOn: false })),
       cur: 0, over: false, balls: 0,
     };
   }
@@ -1043,7 +1053,16 @@ window.DEGEN_ROSTER = [
     return t;
   }
 
-  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk };
+  /* Perks are bought (Jan 1 2027): a degen starts plain, earns points during the game and spends them to switch the perk on
+     for the rest of that game. Strike 3, spare 2, nine 1, plus every side hustle point. */
+  const POINTS = { strike: 3, spare: 2, nine: 1 }, PERK_COST = 8;
+  function earn(p, kind, side) { const add = (POINTS[kind] || 0) + (side || 0); p.pts = (p.pts || 0) + add; return add; }
+  function canBuy(p) { return !!p && !p.perkOn && (p.pts || 0) >= PERK_COST; }
+  function buyPerk(p) { if (!canBuy(p)) return false; p.pts -= PERK_COST; p.perkOn = true; return true; }
+  function perkOf(p) { return p && p.perkOn ? perkFor(p.slug) : {}; } // the effects that are actually on
+  function throwFor(p, thr, rand) { return p && p.perkOn ? applyPerk(p.slug, thr, rand) : Object.assign({}, thr); }
+
+  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk, POINTS, PERK_COST, earn, canBuy, buyPerk, perkOf, throwFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DegenMatch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1799,14 +1818,35 @@ window.DEGEN_ROSTER = [
   }
   function advanceTap() {
     const tp = S.tap; if (!tp) return;
-    Au.blip(); haptic('light');
+    Au.blip(); haptic('light'); $('perkbtn').hidden = true;
     if (tp.stage < 1) { tp.stage++; tp.t = Math.random() * 3; setHint(TAP_HINTS[tp.stage]); return; }
     const speed = 8.3 + (Math.random() - 0.5) * 0.5;
     throwBall({ x: S.aimX, speed, angle: tp.angle, spin: 0, hookMul: 1, phase: S.showT / C.SHOW_LOOP });
   }
   // the perk of whoever is bowling (degen perks, Dec 30)
-  function curPerk() { const p = S.match && S.match.players[S.bowler]; return p ? M.perkFor(p.slug) : {}; }
+  function curPerk() { return M.perkOf(S.match && S.match.players[S.bowler]); } // only once it's bought
   function perkLine(slug) { const k = M.perkFor(slug); return k.name + ': ' + k.up.toLowerCase() + '. ' + k.catch + '.'; }
+  // the unlock button: shows while you line up, lights up once you can afford your perk
+  function perkButton() {
+    const b = $('perkbtn'), m = S.match, p = m && m.players[S.bowler];
+    const show = !!p && S.mode === 'aim' && !S.world && !p.perkOn && (!S.tap || S.tap.stage === 0);
+    b.hidden = !show; if (!show) return;
+    const k = M.perkFor(p.slug), can = M.canBuy(p);
+    b.disabled = !can; b.classList.toggle('ready', can);
+    b.innerHTML = can ? '\u26a1 Unlock ' + esc(k.name) + '<small>Spend ' + M.PERK_COST + ' of your ' + p.pts + ' points</small>'
+      : '\ud83d\udd12 ' + esc(k.name) + '<small>' + (p.pts || 0) + ' of ' + M.PERK_COST + ' points. Strikes, spares and side hustle earn them</small>';
+  }
+  function buyPerk() {
+    const m = S.match, p = m && m.players[S.bowler]; if (!M.canBuy(p)) return;
+    if (API.onBuyPerk) { API.onBuyPerk(); return; }
+    M.buyPerk(p); perkUnlocked(p);
+  }
+  function perkUnlocked(p) {
+    const k = M.perkFor(p.slug);
+    Au.cash(); haptic('success'); stamp('PERK ON', k.name); setHint(k.up + '. ' + k.catch + '.');
+    updateHud();
+  }
+  $('perkbtn').addEventListener('click', e => { e.stopPropagation(); buyPerk(); });
   function propSlug(i) { return (S.propSlugs && S.propSlugs[i]) || ROSTER[ROSTER.length - 1 - i].slug; }
   function propName(i) { return (BY[propSlug(i)] || {}).name || 'the drunk'; }
 
@@ -1999,7 +2039,26 @@ window.DEGEN_ROSTER = [
         noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
         const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       } catch (e) { ac = null; }
+      try { if (ac && typeof fetch === 'function') loadSfx(); } catch (e) { /* the synth still works */ }
     };
+    // recorded-style alley sounds (Jan 1 2027): rendered by tools/pin-sfx.py, loaded once; the synth below is the fallback
+    const SFX = { strike: 3, hit: 3, tap: 4, deck: 3 }, buf = {};
+    let lastCrash = -9, lastTap = -9, lastDeck = -9;
+    function loadSfx() {
+      Object.keys(SFX).forEach(k => { for (let i = 0; i < SFX[k]; i++) {
+        fetch('assets/sfx/' + k + i + '.mp3').then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
+          .then(ab => new Promise((ok, no) => ac.decodeAudioData(ab, ok, no)))
+          .then(b => { (buf[k] = buf[k] || []).push(b); }).catch(() => { /* keep the synth for this one */ });
+      } });
+    }
+    function play(kind, vol) {
+      const list = buf[kind]; if (!ac || !list || !list.length) return false;
+      const s = ac.createBufferSource(), g = ac.createGain();
+      s.buffer = list[Math.floor(Math.random() * list.length)];
+      s.playbackRate.value = 0.93 + Math.random() * 0.14; // no two crashes quite the same
+      g.gain.value = vol; s.connect(g); g.connect(master); s.start();
+      return true;
+    }
     A.setMuted = m => { A.muted = m; store.set('muted', m); if (master) master.gain.value = m ? 0 : 0.8; };
     function noise(dur, freq, q, vol, when, type) {
       if (!ac) return;
@@ -2034,8 +2093,10 @@ window.DEGEN_ROSTER = [
       tone(f * 5.2, 0.025, 'sine', vol * 0.16, when);
     }
     let lastHit = 0;
-    A.crash = s => {
+    A.crash = (s, standing) => {
       if (!ac) return;
+      const up = standing === undefined ? 10 : standing; // how many pins were standing decides how big the crash is
+      if (play(up >= 7 ? 'strike' : up >= 3 ? 'hit' : 'tap', Math.min(1, 0.55 + s * 0.05))) { lastCrash = ac.currentTime; return; }
       const big = Math.min(1, 0.45 + s * 0.08);
       tone(150, 0.16, 'sine', 0.45, 0, 60); noise(0.09, 400, 0.9, 0.35, 0, 'lowpass'); // the ball slamming in
       for (let i = 0; i < 5; i++) clack(Math.random() * 0.06, big * (0.75 - i * 0.08)); // the front pins all at once
@@ -2045,11 +2106,20 @@ window.DEGEN_ROSTER = [
       lastHit = ac.currentTime;
     };
     A.hit = s => { // pin knocking pin
-      if (!ac || ac.currentTime - lastHit < 0.035) return;
+      if (!ac) return;
+      if (buf.tap && buf.tap.length) { // the crash recording already holds the first second of clatter
+        const now = ac.currentTime; if (now - lastCrash < 0.9 || now - lastTap < 0.08) return;
+        lastTap = now; play('tap', Math.min(0.7, 0.12 + s * 0.1)); return;
+      }
+      if (ac.currentTime - lastHit < 0.035) return;
       lastHit = ac.currentTime; clack(0, Math.min(0.32, 0.05 + s * 0.06));
     };
     A.thud = s => { // a pin landing on the deck
       if (!ac) return;
+      if (buf.deck && buf.deck.length) {
+        const now = ac.currentTime; if (now - lastCrash < 0.7 || now - lastDeck < 0.1) return;
+        lastDeck = now; play('deck', Math.min(0.5, s * 0.12)); return;
+      }
       const v = Math.min(0.22, s * 0.06);
       tone(330 + Math.random() * 160, 0.06, 'triangle', v); noise(0.04, 800, 1.2, v * 0.8);
     };
@@ -2095,7 +2165,8 @@ window.DEGEN_ROSTER = [
     fillSheet(sh, p.game.rolls, p.game.over ? -1 : p.game.frame);
     const g = p.game;
     const ball = g.over ? '' : 'Frame ' + (g.frame + 1) + ' \u00b7 Ball ' + (g.frameRolls[g.frame].length + 1);
-    $('who').innerHTML = '<b>' + esc(p.name) + '</b>' + ball + '<i class="wk">' + esc(M.perkFor(p.slug).name) + '</i>';
+    $('who').innerHTML = '<b>' + esc(p.name) + '</b>' + ball + '<i class="wk' + (p.perkOn ? ' on' : '') + '">' + (p.perkOn ? '\u26a1 ' : '\ud83d\udd12 ') + esc(M.perkFor(p.slug).name) + ' \u00b7 ' + (p.pts || 0) + ' pts</i>';
+    perkButton();
     $('strip').innerHTML = m.players.length < 2 ? '' : m.players.map((q, i) =>
       '<div class="chip' + (i === me ? ' on' : '') + '" style="--c:' + COLORS[i] + '"><img src="' + thumb(q.slug) + '" alt=""><span class="cn">' + esc(q.name) +
       '</span><span class="ct">' + M.total(q) + '</span></div>').join('');
@@ -2230,7 +2301,8 @@ window.DEGEN_ROSTER = [
     $('handoff').style.setProperty('--c', col);
     $('hoimg').src = thumb(p.slug);
     $('honame').textContent = p.name;
-    const hk = M.perkFor(p.slug); $('hoperk').innerHTML = '<b>' + esc(hk.name) + '</b><span>+ ' + esc(hk.up) + '</span><span>\u2212 ' + esc(hk.catch) + '</span>';
+    const hk = M.perkFor(p.slug); $('hoperk').innerHTML = '<b>' + esc(hk.name) + '</b><span>+ ' + esc(hk.up) + '</span><span>\u2212 ' + esc(hk.catch) + '</span>' +
+      '<em>' + (p.perkOn ? 'Unlocked' : 'Locked: ' + (p.pts || 0) + ' of ' + M.PERK_COST + ' points') + '</em>';
     $('hofno').textContent = p.game.frame === 9 ? 'Frame 10. Last chance.' : 'Frame ' + (p.game.frame + 1);
     $('hoq').textContent = first ? 'You\'re up first. ' + T.handoff() : T.handoff();
     $('hostand').innerHTML = first ? '' : standRows(M.standings(m));
@@ -2250,7 +2322,7 @@ window.DEGEN_ROSTER = [
   }
   function statLine(p) { return ' \u00b7 ' + p.strikes + 'X ' + p.spares + '/ ' + p.gutters + ' gutter' + (p.gutters === 1 ? '' : 's') + (p.side ? ' \u00b7 side hustle ' + p.side : ''); }
 
-  function hud(on) { $('hud').hidden = !on; $('btns').hidden = !on; if (!on) { $('mph').textContent = ''; setHint(''); } }
+  function hud(on) { $('hud').hidden = !on; $('btns').hidden = !on; if (!on) { $('mph').textContent = ''; setHint(''); $('perkbtn').hidden = true; } }
 
   function toAim() {
     S.mode = 'aim'; S.world = null; S.bowler = S.match.cur; setPins(S.bowler);
@@ -2261,11 +2333,11 @@ window.DEGEN_ROSTER = [
   function throwBall(thr) {
     if (API.onThrow) { API.onThrow(thr); return; }
     const p = M.current(S.match);
-    thr = M.applyPerk(p.slug, thr, Math.random);
+    thr = M.throwFor(p, thr, Math.random);
     S.startStanding = p.game.standing.slice();
     S.world = P.createRoll(S.startStanding, thr);
     S.ballColor = curColor();
-    S.mode = 'rolling'; S.acc = 0; S.throws++;
+    S.mode = 'rolling'; S.acc = 0; S.throws++; $('perkbtn').hidden = true;
     setHint('');
     $('mph').textContent = Math.round(thr.speed * 2.237) + ' MPH' + (Math.abs(thr.spin) > 0.15 ? '\n' + (thr.spin > 0 ? 'HOOK \u2190' : 'HOOK \u2192') : '');
     Au.rollStart(); haptic('light');
@@ -2275,7 +2347,7 @@ window.DEGEN_ROSTER = [
     for (const e of w.events) {
       const sp = proj(e.x || 0, 0.2, e.z || 0);
       if (e.type === 'first') {
-        S.hitstop = 0.07; S.shake += 5 + Math.min(9, e.s * 1.4); haptic('heavy'); Au.crash(e.s);
+        S.hitstop = 0.07; S.shake += 5 + Math.min(9, e.s * 1.4); haptic('heavy'); Au.crash(e.s, (S.startStanding || []).filter(Boolean).length);
         if (sp) burst(sp.x, sp.y, 14, curColor(), 260);
       } else if (e.type === 'hit') {
         Au.hit(e.s); S.shake = Math.min(18, S.shake + Math.min(2.5, e.s * 0.5));
@@ -2316,8 +2388,11 @@ window.DEGEN_ROSTER = [
     const knocked = P.knockedIds(w);
     const standingNow = S.startStanding.map((v, i) => v && !knocked.includes(i));
     const res = M.recordBall(m, knocked, { gutter: w.ball.gutter });
-    p.side = (p.side || 0) + P.propPoints(w.propHits) * (M.perkFor(p.slug).side || 1);
+    const sideGain = P.propPoints(w.propHits) * (M.perkOf(p).side || 1);
+    p.side = (p.side || 0) + sideGain;
     S.result = res;
+    const earned = M.earn(p, res.kind, sideGain);
+    if (earned > 0) shout(CX, H * 0.34, '+' + earned + ' PTS', COL.GOLD, 22);
     S.streak[me] = res.kind === 'strike' ? S.streak[me] + 1 : 0;
     // keep the HUD on the player who just threw until the turn hands over
     updateHud();
@@ -2330,7 +2405,7 @@ window.DEGEN_ROSTER = [
     const others = m.players.map((_, i) => i).filter(i => i !== me);
     const quiet = (k === 'open' || k === 'some') && Math.random() < 0.45;
     if (others.length && !quiet) lines.push({ who: rnd(others), text: T.heckle(k, p.name), where: 'h' });
-    if (others.length && M.perkFor(p.slug).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others), text: T.heckle(k, p.name), where: 'h' }); // Pin Magnet's catch
+    if (others.length && M.perkOf(p).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others), text: T.heckle(k, p.name), where: 'h' }); // Pin Magnet's catch
     const md = T.mood(k); // the bowler always says how they feel, straight off the feelings wheel
     lines.push({ who: me, text: md.text, where: 's', mood: md.path });
     w.propHits.forEach(id => lines.push({ who: others.length ? rnd(others) : me, text: T.prop(id, p.name), where: 'h' }));
@@ -2507,6 +2582,7 @@ window.DEGEN_ROSTER = [
   // test hook: lets an automated check drive throws without touch
   Object.assign(API, { S, M, L, P, T, C, COLORS, ROSTER, BY, thumb, esc, $, makeDisplay, updateHud, hud, setHint, stamp, startTalk, startSweep,
     celebrate, setPins, chips, say, advanceTap, standTaunt, propName, tapAt, Au, haptic, showEnd, standRows, toMenu, toAim, drawRack, openPicker, proj, setPickHandler: f => { pickHandler = f; } });
+  API.perkUnlocked = perkUnlocked; API.perkButton = perkButton;
   window.DPL = API;
   window.__dpl = { S, M, L, P, T, Au, advanceTap, say, throwBall, startMatch, beginTurn, endTalk, toMenu, tick: dt => { update(dt); render(dt); } };
 })();
@@ -2571,7 +2647,7 @@ window.DEGEN_ROSTER = [
   }
   function hook(on) {
     D.onThrow = on ? sendThrow : null; D.onRollDone = on ? rollDone : null; D.onSweepDone = on ? sweepDone : null;
-    D.onRematch = on ? rematch : null; D.onNewLineup = on ? () => { location.href = '/'; } : null;
+    D.onRematch = on ? rematch : null; D.onBuyPerk = on ? buyPerk : null; D.onNewLineup = on ? () => { location.href = '/'; } : null;
     D.onQuit = on ? () => { location.href = '/'; } : null;
   }
   function renderLobby(st) {
@@ -2666,6 +2742,13 @@ window.DEGEN_ROSTER = [
       if (j.event.seq > lastSeq) { lastSeq = j.event.seq; queue.unshift(j.event); }
       pump();
     }).catch(e => { D.setHint(e.message); setTimeout(() => idle(false), 1600); });
+  }
+  // unlocking a perk online: the server holds the points, so it does the spending
+  function buyPerk() {
+    if (S.mode !== 'aim' || busy) return;
+    call('perk', {}).then(st => {
+      state = st; S.match = st.match; D.perkUnlocked(st.match.players[st.me]);
+    }).catch(e => D.setHint(e.message));
   }
   function pump() {
     if (busy || !queue.length || !['watch', 'aim', 'sending'].includes(S.mode)) return;

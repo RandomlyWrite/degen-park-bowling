@@ -463,7 +463,7 @@ import { createHmac, randomBytes } from 'node:crypto';
   function createMatch(players) {
     if (!Array.isArray(players) || players.length < 1 || players.length > 4) throw new Error('1 to 4 players');
     return {
-      players: players.map(p => ({ slug: p.slug, name: p.name, game: L.newGame(), strikes: 0, spares: 0, gutters: 0 })),
+      players: players.map(p => ({ slug: p.slug, name: p.name, game: L.newGame(), strikes: 0, spares: 0, gutters: 0, pts: 0, perkOn: false })),
       cur: 0, over: false, balls: 0,
     };
   }
@@ -568,7 +568,16 @@ import { createHmac, randomBytes } from 'node:crypto';
     return t;
   }
 
-  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk };
+  /* Perks are bought (Jan 1 2027): a degen starts plain, earns points during the game and spends them to switch the perk on
+     for the rest of that game. Strike 3, spare 2, nine 1, plus every side hustle point. */
+  const POINTS = { strike: 3, spare: 2, nine: 1 }, PERK_COST = 8;
+  function earn(p, kind, side) { const add = (POINTS[kind] || 0) + (side || 0); p.pts = (p.pts || 0) + add; return add; }
+  function canBuy(p) { return !!p && !p.perkOn && (p.pts || 0) >= PERK_COST; }
+  function buyPerk(p) { if (!canBuy(p)) return false; p.pts -= PERK_COST; p.perkOn = true; return true; }
+  function perkOf(p) { return p && p.perkOn ? perkFor(p.slug) : {}; } // the effects that are actually on
+  function throwFor(p, thr, rand) { return p && p.perkOn ? applyPerk(p.slug, thr, rand) : Object.assign({}, thr); }
+
+  const api = { createMatch, current, recordBall, standings, winners, total, maxPossible, eliminated, PERKS, PERK_ORDER, perkFor, applyPerk, POINTS, PERK_COST, earn, canBuy, buyPerk, perkOf, throwFor };
   if (false) module.exports = api;
   else root.DegenMatch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -858,19 +867,21 @@ function doThrow(g, thrIn, auto) {
   const c = (v, a, b, d) => Math.max(a, Math.min(b, Number.isFinite(+v) ? +v : d));
   const thr = { x: c(thrIn.x, -0.44, 0.44, 0), speed: c(thrIn.speed, 5.2, 10.2, 7), angle: c(thrIn.angle, -0.09, 0.09, 0), spin: c(thrIn.spin, -1, 1, 0), hookMul: 1, phase: c(thrIn.phase, 0, 0.9999, 0) };
   const seed = (Math.random() * 2 ** 31) | 0, r = mulberry(seed ^ 0x51ed);
-  Object.assign(thr, M.applyPerk(p.slug, thr, r)); // degen perks: the server rolls the ball, so it applies the bowler's perk
+  Object.assign(thr, M.throwFor(p, thr, r)); // degen perks: the server rolls the ball, so it applies the bowler's perk once it's bought
   const before = p.game.standing.slice();
   const leadBefore = leaderIdx(m);
   const sim = P.simulate(before, thr, mulberry(seed));
   const res = M.recordBall(m, sim.knocked, { gutter: sim.gutter });
-  p.side = (p.side || 0) + sim.side * (M.perkFor(p.slug).side || 1);
+  const sideGain = sim.side * (M.perkOf(p).side || 1);
+  p.side = (p.side || 0) + sideGain;
+  M.earn(p, res.kind, sideGain); // strikes, spares, nines and side hustle buy perks
   g.streak[me] = res.kind === 'strike' ? g.streak[me] + 1 : 0;
   const k = res.kind, others = m.players.map((_, i) => i).filter(i => i !== me), lines = [];
   if (auto) lines.push({ who: others.length ? rnd(others, r) : me, text: 'AFK. The house bowled for ' + p.name + '.', where: 'h' });
   else {
     const quiet = (k === 'open' || k === 'some') && r() < 0.45;
     if (others.length && !quiet) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
-    if (others.length && M.perkFor(p.slug).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
+    if (others.length && M.perkOf(p).heckle && ['gutter', 'miss', 'few', 'split'].includes(k)) lines.push({ who: rnd(others, r), text: T.heckle(k, p.name), where: 'h' });
     const md = T.mood(k); // the bowler always says how they feel, straight off the feelings wheel
     lines.push({ who: me, text: md.text, where: 's', mood: md.path });
   }
@@ -968,6 +979,10 @@ async function api(req, path) {
     const ev = doThrow(g, body.thr || {});
     await save(g);
     return json({ event: ev, state: view(g, u, -1) });
+  } else if (path === '/api/lanes/perk') {
+    if (g.status !== 'playing' || seat < 0) return err('No game running.');
+    if (!M.buyPerk(g.match.players[seat])) return err('Not enough points yet. It costs ' + M.PERK_COST + '.');
+    bump(g);
   } else if (path === '/api/lanes/rematch') {
     if (g.status !== 'over' || seat < 0) return err('Not now.');
     if (!g.next) {
