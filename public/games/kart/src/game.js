@@ -290,8 +290,7 @@
       </div>
       <div class="trophies">${tro}</div>
       <div class="row"><button class="small" data-act="howto">How to play</button><button class="small" data-act="lowfx">${store.s.lowfx ? 'Light effects: on' : 'Light effects: off'}</button></div>
-      <label class="name">Your name on the records<input id="nameIn" maxlength="16" value="${esc(store.s.name)}" placeholder="Degen"></label>
-      <p class="note">Play chips only. No real money, nothing to buy.</p>`;
+      <label class="name">Your name on the records<input id="nameIn" maxlength="16" value="${esc(store.s.name)}" placeholder="Degen"></label>`;
     show('menu');
     const inp = $('nameIn'); inp.addEventListener('change', () => store.setName(inp.value));
   }

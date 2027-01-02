@@ -1126,7 +1126,7 @@ function hubInline() {
   const link = APP_LINK ? APP_LINK + '?startapp=hub' : PUBLIC_URL + '/';
   return { type: 'photo', id: 'hub-' + Date.now().toString(36), title: 'Open Degen Park Games', description: 'Flyer with a Play button',
     photo_url: PUBLIC_URL + '/invites/flyer-wide.jpg', thumbnail_url: PUBLIC_URL + '/invites/flyer-wide.jpg', photo_width: 1280, photo_height: 720,
-    caption: '\ud83c\udfa1 <b>Degen Park Games</b>\nBowling, Downhill and Go Kart with the park\'s own degens. Play chips only.',
+    caption: '\ud83c\udfa1 <b>Degen Park Games</b>\nBowling, Downhill and Go Kart with the park\'s own degens.',
     parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Play Degen Park Games', url: link }]] } };
 }
 async function onInline(q) {

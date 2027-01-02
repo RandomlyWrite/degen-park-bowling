@@ -138,7 +138,7 @@
         <div class="pair"><button data-buy="consumable" data-id="${c.id}">${fmt(c.price)} chips</button>${s.stock[c.id] ? `<button data-arm="${c.id}">${s.armed[c.id] ? 'Save it' : 'Use next run'}</button>` : ''}</div></div>`).join('');
     $('shop').innerHTML = `<div class="top"><button class="icon" data-go="menu">Back</button><span class="chips">${fmt(s.chips)} chips</span></div>
       <h2>Degen shop</h2><div class="tabs" role="tablist">${tabs.map(([id, n]) => `<button role="tab" aria-selected="${id === shopTab}" data-tab="${id}" class="${id === shopTab ? 'on' : ''}">${n}</button>`).join('')}</div>
-      <div class="grid">${body}</div><p class="note">Chips are play chips you collect on the mountain. They aren't money and can't be bought.</p>`;
+      <div class="grid">${body}</div>`;
   }
 
   function renderChallenges() {

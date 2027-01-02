@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Degen Park Games</title>
-<meta name="claude:search" content="A game menu for Degen Park Games, a Telegram Mini App that gathers three arcade games starring the Degen Park cast: a bowling alley, a downhill board run and a go-kart cup. Cut construction paper characters under neon signs on a dark night ground, with one big ticket per game to tap and play. Play chips only, no real money. An arcade hub or game launcher.">
+<meta name="claude:search" content="A game menu for Degen Park Games, a Telegram Mini App that gathers three arcade games starring the Degen Park cast: a bowling alley, a downhill board run and a go-kart cup. Cut construction paper characters under neon signs on a dark night ground, with one big ticket per game to tap and play. An arcade hub or game launcher.">
 <meta name="theme-color" content="#0b0a10">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -176,8 +176,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 
   <nav class="list" id="list" aria-label="Games"></nav>
 
-  <section class="rules" aria-label="House rules">
-    <p><b>House rules.</b> Every game here runs on play chips. No wallet, no deposits, no pot, no real money. Your chips and unlocks stay on this phone, one game at a time.</p>
+  <section class="rules" aria-label="How to play">
     <p><button type="button" class="howto" id="howto">How it works, in 6 taps</button></p>
     <p><b>Leaving a game:</b> tap the paper tab on the left edge twice, or Telegram's Back button once it's in Telegram.</p>
   </section>
@@ -246,7 +245,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     }
   }
 
-  // ---- player card: your degen, a title you earn, your bests in all three games. Play chips only.
+  // ---- player card: your degen, a title you earn, your bests in all three games.
   const API = window.DPG_API || '';
   const ROSTER = [["adam","Adam"],["alex","Alex"],["ayebae","Ayebae"],["bandi","Bandi"],["bender","Bender"],["brad","Brad"],["brinny","Brinny"],["cait","Cait"],["cam","Cam"],["clariza","Clariza"],["clit","Clit"],["corn","Corn"],["cryptodiva","Cryptodiva"],["cscore","Cscore"],["dicey","Dicey"],["esi","Esi"],["fruitblood","Fruitblood"],["gemini","Gemini"],["hazey","Hazey"],["jessica","Jessica"],["jhonny","Jhonny"],["kham","Kham"],["klopp","Klopp"],["kyro","Kyro"],["lazerpussy","Lazerpussy"],["lokusjay","Lokusjay"],["lori","Lori"],["loveme","Loveme"],["luckylady","Luckylady"],["martin","Martin"],["michelle","Michelle"],["mopp","Mopp"],["nasty","Nasty"],["q","Q"],["remy","Remy"],["ren","Ren"],["rivermama","Rivermama"],["runutz","Runutz"],["sammy","Sammy"],["sib","Sib"],["sin","Sin"],["spitfire","Spitfire"],["starr","Starr"],["sunny","Sunny"],["swan","Swan"],["unholygod","Unholygod"],["vibe","Vibe"]];
   const NAME = Object.fromEntries(ROSTER);
@@ -343,7 +342,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     { img: 'own', big: 'Your own degen unlocks at 10 Park XP.', small: 'If you\'re in the park\'s cast, <b>you play as you.</b>' },
     { img: 'bender', big: 'Finish games. Earn Park XP.', small: '<b>1 XP</b> per game, run or race. A bowling win adds <b>2</b>.' },
     { img: 'sunny', big: 'Bring your people.', small: 'In any chat, type <b>@' + BOT + ' bowl</b> and send the clip.' },
-    { img: 'dicey', big: 'Check My card.', small: 'Your degen, your level, your bests. <b>Play chips only.</b>', spot: 'mycard' },
+    { img: 'dicey', big: 'Check My card.', small: 'Your degen, your level, your bests.', spot: 'mycard' },
   ];
   const walk = document.getElementById('walk'), wk = document.getElementById('wk');
   let wStep = 0, wFocus = null;
