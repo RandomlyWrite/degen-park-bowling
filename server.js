@@ -917,6 +917,7 @@ function doThrow(g, thrIn, auto) {
 
 async function finish(g) {
   g.status = 'over';
+  await recordBowling(g);
   const st = M.standings(g.match), win = M.winners(g.match);
   if (g.chatId) {
     const lb = (await store.getJSON('lb/' + g.chatId + '.json')) || { players: {} };
@@ -1083,6 +1084,7 @@ async function boardsApi(req, path) {
     if (!u) return json({ ok: false, why: 'auth' }, 401);
     const e = G.entry(b); if (!e) return json({ ok: false, why: 'bad' }, 400);
     e.uid = u.id; e.name = cleanName(b.name) || cleanName(u.name) || 'Degen'; e.at = Date.now();
+    recordBoard(game, board, u, e);
     const key = 'boards/' + game + '/' + board + '.json';
     return json(await boardLocked(key, async () => {
       const list = (await store.getJSON(key)) || [];
@@ -1118,7 +1120,8 @@ async function onInline(q) {
   const want = String(q.query || '').toLowerCase().trim();
   const rows = INVITES.filter(x => !want || x.id.startsWith(want.slice(0, 4)) || x.title.toLowerCase().includes(want));
   const results = [];
-  for (const x of (rows.length ? rows : INVITES)) {
+  const wantCard = /^(card|me|my)/.test(want);
+  for (const x of (wantCard ? [] : rows.length ? rows : INVITES)) {
     const room = newId();
     await store.putJSON('invites/' + room + '.json', { game: x.id, host, at: Date.now() });
     results.push({ type: 'article', id: x.id + '-' + room, title: x.title, description: x.desc,
@@ -1126,6 +1129,7 @@ async function onInline(q) {
       input_message_content: { message_text: x.text(who, room), parse_mode: 'HTML' },
       reply_markup: { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] } });
   }
+  if (!want || wantCard) { const c = await cardInline(host.id); if (c) results.push(c); }
   await tg('answerInlineQuery', { inline_query_id: q.id, results, cache_time: 0, is_personal: true });
 }
 const inviteLocks = new Map();
@@ -1143,6 +1147,120 @@ async function getOrInvite(id) {
   })();
   inviteLocks.set(id, p);
   try { return await p; } finally { inviteLocks.delete(id); }
+}
+
+// ---- Degen Park Games: player cards ------------------------------------------------------
+// One profile per Telegram player (players/<uid>.json), filled in as they play:
+// bowling when a game ends, Downhill and Go Kart when they post a run to the online boards.
+// GET  /api/card          your own card (Telegram sign-in in the x-init header)
+// GET  /api/card?c=CARD   someone's card by its card code (no Telegram id in links)
+// POST /api/card/degen    {slug} pick the degen on the front
+// Inline: typing "card" after @bot offers your card as a message with a See the card button.
+// Play chips only: nothing here holds or moves money.
+// the 38 degens a card can show (same cast as the games)
+const CARD_DEGENS = new Set('adam alex ayebae bandi bender brad cait cam clariza corn cryptodiva cscore dicey esi fruitblood hazey jessica jhonny kham klopp kyro lazerpussy lokusjay loveme luckylady martin michelle mopp nasty ren rivermama runutz sib sin spitfire starr sunny vibe'.split(' '));
+const KART_TRACKS = { strip: 'Vegas Strip Loop', ravine: 'Rug Pull Ravine', graveyard: 'Graveyard Shift', pier: 'Degen Park Pier' };
+// titles, first match wins. Placeholders: rename freely.
+const TITLES = [
+  [p => p.lanes.wins >= 25, 'Lane Landlord'],
+  [p => p.lanes.strikes >= 50, 'Strike Dealer'],
+  [p => p.lanes.wins >= 10, 'Lane Shark'],
+  [p => p.downhill.dist >= 3000, 'Avalanche Risk'],
+  [p => Object.keys(p.kart.best).length >= 4, 'Road Menace'],
+  [p => p.lanes.games >= 5 && p.lanes.wins === 0, 'Professional Loser'],
+  [p => p.lanes.games >= 1 && p.lanes.best < 60, 'Gutter Regular'],
+  [p => p.lanes.games + p.downhill.runs + p.kart.races >= 1, 'Park Regular'],
+  [() => true, 'Fresh Meat'],
+];
+const blankProfile = (uid, name) => ({ uid, name, cid: newId(), degen: null,
+  lanes: { games: 0, wins: 0, best: 0, strikes: 0, spares: 0, bowled: {}, perks: {} },
+  downhill: { runs: 0, best: 0, dist: 0 }, kart: { races: 0, best: {} }, at: Date.now() });
+const profileLocks = new Map();
+function withProfile(uid, name, fn) {
+  const key = 'players/' + uid + '.json';
+  const prev = profileLocks.get(key) || Promise.resolve();
+  const next = prev.then(async () => {
+    const p = (await store.getJSON(key)) || blankProfile(uid, name);
+    if (name) p.name = name;
+    const first = !p.saved; fn(p); p.saved = true; p.at = Date.now();
+    await store.putJSON(key, p);
+    if (first) await store.putJSON('cards/' + p.cid + '.json', { uid });
+    return p;
+  });
+  profileLocks.set(key, next.catch(() => {}));
+  return next;
+}
+async function recordBowling(g) {
+  try {
+    const st = M.standings(g.match), win = M.winners(g.match);
+    for (const r of st) {
+      const seat = g.seats[r.idx], mp = g.match.players[r.idx]; if (!seat || !seat.uid) continue;
+      await withProfile(seat.uid, seat.name, p => {
+        const L = p.lanes; L.games++; L.best = Math.max(L.best, r.total); L.strikes += mp.strikes || 0; L.spares += mp.spares || 0;
+        if (g.seats.length > 1 && win.some(w => w.idx === r.idx)) L.wins++;
+        if (mp.slug) L.bowled[mp.slug] = (L.bowled[mp.slug] || 0) + 1;
+        if (mp.perkOn && mp.slug) { const id = M.perkFor(mp.slug).id; L.perks[id] = (L.perks[id] || 0) + 1; }
+      });
+    }
+  } catch (e) { console.error('card bowling', e.message); }
+}
+async function recordBoard(game, board, u, e) {
+  try {
+    await withProfile(u.id, u.name, p => {
+      if (game === 'downhill') { p.downhill.runs++; p.downhill.best = Math.max(p.downhill.best, e.score); p.downhill.dist = Math.max(p.downhill.dist, e.dist); }
+      if (game === 'kart' && board.startsWith('race-')) {
+        const t = board.slice(5); p.kart.races++;
+        if (KART_TRACKS[t] && (!p.kart.best[t] || e.ms < p.kart.best[t])) p.kart.best[t] = e.ms;
+      }
+    });
+  } catch (err) { console.error('card board', err.message); }
+}
+const topKey = o => Object.keys(o || {}).sort((a, b) => o[b] - o[a])[0] || null;
+function cardView(p, mine) {
+  const degen = p.degen || topKey(p.lanes.bowled) || 'bender';
+  const perkId = topKey(p.lanes.perks), perk = perkId ? M.PERKS[perkId] : null;
+  return { name: p.name, degen, title: TITLES.find(([t]) => t(p))[1],
+    lanes: { games: p.lanes.games, wins: p.lanes.wins, best: p.lanes.best, strikes: p.lanes.strikes },
+    downhill: { runs: p.downhill.runs, best: p.downhill.best, dist: p.downhill.dist },
+    kart: { races: p.kart.races, best: Object.keys(p.kart.best).map(t => ({ track: KART_TRACKS[t], ms: p.kart.best[t] })) },
+    perk: perk ? { name: perk.name, up: perk.up, catch: perk.catch, times: p.lanes.perks[perkId] } : null,
+    card: p.cid, mine: !!mine };
+}
+async function cardsApi(req, path) {
+  const url = new URL(req.url);
+  if (path === '/api/card' && req.method === 'GET') {
+    const c = (url.searchParams.get('c') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    if (c) {
+      const ref = await store.getJSON('cards/' + c + '.json'); const p = ref && await store.getJSON('players/' + ref.uid + '.json');
+      if (!p) return json({ ok: false, why: 'none' }, 404);
+      const u = whoIs(req); return json({ ok: true, card: cardView(p, u && u.id === p.uid) });
+    }
+    const u = whoIs(req); if (!u) return json({ ok: false, why: 'auth' }, 401);
+    const p = (await store.getJSON('players/' + u.id + '.json')) || blankProfile(u.id, u.name);
+    p.name = u.name; return json({ ok: true, card: cardView(p, true), fresh: !p.saved });
+  }
+  if (path === '/api/card/degen' && req.method === 'POST') {
+    const u = whoIs(req); if (!u) return json({ ok: false, why: 'auth' }, 401);
+    const b = await req.json().catch(() => ({})); const slug = String(b.slug || '');
+    if (!CARD_DEGENS.has(slug)) return json({ ok: false, why: 'slug' }, 400);
+    const p = await withProfile(u.id, u.name, q => { q.degen = slug; });
+    return json({ ok: true, card: cardView(p, true) });
+  }
+  return err('Unknown', 404);
+}
+const fmtMs = ms => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0'); };
+async function cardInline(uid) {
+  const p = await store.getJSON('players/' + uid + '.json'); if (!p || !p.saved) return null;
+  const v = cardView(p), k = v.kart.best.sort((a, b) => a.ms - b.ms)[0];
+  const lines = ['\ud83e\udeaa <b>' + escH(v.name) + '</b> \u00b7 ' + escH(v.title),
+    'Lanes: ' + v.lanes.wins + ' wins, best ' + v.lanes.best + ', ' + v.lanes.strikes + ' strikes',
+    'Downhill: best ' + v.downhill.best + ', ' + v.downhill.dist + ' m',
+    'Go Kart: ' + (k ? fmtMs(k.ms) + ' on ' + escH(k.track) : 'no races yet')];
+  const link = APP_LINK ? APP_LINK + '?startapp=card_' + v.card : PUBLIC_URL + '/?card=' + v.card;
+  return { type: 'article', id: 'card-' + v.card + '-' + Date.now().toString(36), title: 'Show my player card', description: v.title + ' \u00b7 ' + v.lanes.wins + ' bowling wins',
+    thumbnail_url: PUBLIC_URL ? PUBLIC_URL + '/lanes/assets/thumbs/' + v.degen + '.jpg' : undefined,
+    input_message_content: { message_text: lines.join('\n'), parse_mode: 'HTML' },
+    reply_markup: { inline_keyboard: [[{ text: 'See the card', url: link }]] } };
 }
 
 Bun.serve({
@@ -1170,6 +1288,7 @@ Bun.serve({
       if (path === '/api/games') return json({ games: GAMES });
       if (path.startsWith('/api/lanes/')) return await api(req, path);
       if (path.startsWith('/api/downhill/') || path.startsWith('/api/kart/')) return await boardsApi(req, path);
+      if (path === '/api/card' || path.startsWith('/api/card/')) return await cardsApi(req, path);
       let key = path.replace(/^\/+/, '');
       if (key === '' || key.endsWith('/')) key += 'index.html';
       if (key === 'lanes') return Response.redirect('/lanes/' + url.search, 302);

@@ -69,13 +69,46 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 .rules p{margin:0 0 6px}.rules p:last-child{margin:0}
 .fine{text-align:center;font-size:13px;color:var(--muted);margin:2px 0 0}
 @media(prefers-reduced-motion:reduce){.sign .neon{animation:none}.ticket,.poster,.chips{transform:none!important}}
+
+/* player card */
+.mycard{font:400 15px "Bowlby One SC",Impact,sans-serif;color:#0d0b10;background:var(--pink);border:0;padding:7px 12px;box-shadow:3px 3px 0 #000;transform:rotate(-1.5deg);white-space:nowrap}
+.mycard:active{transform:translate(2px,2px);box-shadow:1px 1px 0 #000}
+.ov{position:fixed;inset:0;z-index:40;background:rgba(5,4,8,.86);display:grid;place-items:start center;overflow-y:auto;
+  padding:max(18px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom))}
+.pc{width:min(380px,100%);margin-top:8px;background:var(--paper);box-shadow:7px 8px 0 rgba(0,0,0,.7);transform:rotate(-1deg);position:relative}
+.pc .band{display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:#0d0b10;padding:6px 12px;font:400 13px "Bowlby One SC",Impact,sans-serif;letter-spacing:.04em}
+.pc .band small{font:700 11px "Space Grotesk";letter-spacing:0}
+.pc .face{position:relative;height:220px;overflow:hidden;background:radial-gradient(ellipse 70% 60% at 50% 35%,rgba(255,79,163,.35),transparent 70%),linear-gradient(#1a1524,#0a0910)}
+.pc .face::after{content:"";position:absolute;left:0;right:0;bottom:0;height:26%;background:#1d1826;clip-path:polygon(0 40%,12% 20%,27% 34%,43% 14%,60% 30%,76% 12%,100% 32%,100% 100%,0 100%)}
+.pc .face img{position:absolute;left:50%;bottom:-4px;height:205px;transform:translateX(-50%) rotate(-3deg);filter:drop-shadow(5px 6px 0 rgba(0,0,0,.7));z-index:1}
+.pc .who{padding:10px 14px 4px}
+.pc .who b{display:block;font:400 clamp(26px,8vw,34px)/1 "Bowlby One SC",Impact,sans-serif;overflow-wrap:anywhere}
+.pc .ttl{display:inline-block;margin-top:7px;font:700 13px "Space Grotesk";color:#0d0b10;background:var(--gold);padding:2px 8px;transform:rotate(-1.5deg);box-shadow:2px 2px 0 #000}
+.pc .as{display:block;margin-top:6px;font-size:13px;color:var(--muted)}
+.pc .stats{display:grid;gap:8px;padding:10px 14px}
+.pc .st{background:var(--paper2);border-left:6px solid var(--c);padding:7px 10px}
+.pc .st h3{margin:0 0 3px;font:400 14px "Bowlby One SC",Impact,sans-serif;color:var(--c)}
+.pc .st p{margin:0;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px}
+.pc .st p span b{font-size:16px}
+.pc .perk{margin:2px 14px 12px;font-size:13.5px;color:var(--muted);border-top:2px dashed #3a3246;padding-top:8px}
+.pc .perk b{color:var(--ink)}
+.pc .note{margin:0 14px 12px;font-size:13px;color:var(--muted)}
+.pc .acts{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 14px}
+.pc .acts button{font:400 14px "Bowlby One SC",Impact,sans-serif;border:0;padding:8px 12px;box-shadow:3px 3px 0 #000;color:#0d0b10;background:var(--teal)}
+.pc .acts button.q{background:var(--paper2);color:var(--ink)}
+.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:8px;padding:0 14px 14px}
+.pick button{background:var(--paper2);border:0;padding:4px 2px 3px;color:var(--ink);font-size:11px;box-shadow:2px 2px 0 rgba(0,0,0,.6)}
+.pick button[aria-pressed="true"]{outline:3px solid var(--pink);outline-offset:-3px}
+.pick img{display:block;height:62px;margin:0 auto 2px;max-width:100%;object-fit:contain}
+@media(prefers-reduced-motion:reduce){.pc,.mycard{transform:none!important}}
 </style>
+<script>window.DPG_API = '/api';</script>
 </head>
 <body>
 <main>
   <div class="top">
     <p class="hi" id="hi">Pick a game. The park never closes.</p>
-    <span class="chips" title="Play chips only">Play chips only</span>
+    <button class="mycard" type="button" id="mycard" aria-haspopup="dialog">My card</button>
   </div>
 
   <section class="poster" aria-label="Degen Park at night, the cast standing under a neon sign">
@@ -94,6 +127,9 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     <p><b>House rules.</b> Every game here runs on play chips. No wallet, no deposits, no pot, no real money. Your chips and unlocks stay on this phone, one game at a time.</p>
     <p><b>Leaving a game:</b> tap the paper tab on the left edge twice, or Telegram's Back button once it's in Telegram.</p>
   </section>
+  <div class="ov" id="cardov" role="dialog" aria-modal="true" aria-label="Player card" hidden>
+    <div class="pc" id="pc"></div>
+  </div>
   <p class="fine" id="where">Preview build. Group play and online boards switch on when the bot is online.</p>
 </main>
 
@@ -148,9 +184,74 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     if (sp && sp !== seen) {
       try { sessionStorage.setItem('dpg_sp', sp); } catch (e) {}
       if (sp.indexOf('lanes_') === 0) location.replace('lanes/?g=' + encodeURIComponent(sp.slice(6)));
+      else if (sp.indexOf('card_') === 0) setTimeout(() => openCard(sp.slice(5)), 0);
       else if (GAMES.some(x => x.id === sp)) play(sp);
     }
   }
+
+  // ---- player card: your degen, a title you earn, your bests in all three games. Play chips only.
+  const API = window.DPG_API || '';
+  const ROSTER = [["adam","Adam"],["alex","Alex"],["ayebae","Ayebae"],["bandi","Bandi"],["bender","Bender"],["brad","Brad"],["cait","Cait"],["cam","Cam"],["clariza","Clariza"],["corn","Corn"],["cryptodiva","Cryptodiva"],["cscore","Cscore"],["dicey","Dicey"],["esi","Esi"],["fruitblood","Fruitblood"],["hazey","Hazey"],["jessica","Jessica"],["jhonny","Jhonny"],["kham","Kham"],["klopp","Klopp"],["kyro","Kyro"],["lazerpussy","Lazerpussy"],["lokusjay","Lokusjay"],["loveme","Loveme"],["luckylady","Luckylady"],["martin","Martin"],["michelle","Michelle"],["mopp","Mopp"],["nasty","Nasty"],["ren","Ren"],["rivermama","Rivermama"],["runutz","Runutz"],["sib","Sib"],["sin","Sin"],["spitfire","Spitfire"],["starr","Starr"],["sunny","Sunny"],["vibe","Vibe"]];
+  const NAME = Object.fromEntries(ROSTER);
+  const SAMPLE = { name: 'You', degen: 'bender', title: 'Gutter Regular', sample: true, mine: true,
+    lanes: { games: 7, wins: 2, best: 118, strikes: 14 }, downhill: { runs: 23, best: 4820, dist: 1260 },
+    kart: { races: 9, best: [{ track: 'Vegas Strip Loop', ms: 83412 }] }, perk: { name: 'Heavy Bag', up: 'Ball rolls faster and hits harder', catch: 'Aim arrow swings faster', times: 5 } };
+  const ov = document.getElementById('cardov'), pc = document.getElementById('pc');
+  let card = null, picking = false, lastFocus = null;
+  const fmtMs = ms => { const x = ms / 1000, m = Math.floor(x / 60); return m + ':' + (x - m * 60).toFixed(2).padStart(5, '0'); };
+  const num = n => Number(n || 0).toLocaleString('en-US');
+  function headers() { const h = { 'content-type': 'application/json' }; if (tg && tg.initData) h['x-init'] = tg.initData; return h; }
+  function renderCard(note) {
+    const c = card, k = (c.kart.best || []).slice().sort((a, b) => a.ms - b.ms)[0];
+    pc.innerHTML = `<div class="band">DEGEN PARK <small>${c.sample ? 'SAMPLE CARD' : 'PLAYER CARD' + (c.card ? ' · No. ' + esc(c.card) : '')}</small></div>
+      <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}"></div>
+      <div class="who"><b>${esc(c.name)}</b><span class="ttl">${esc(c.title)}</span><span class="as">Plays as ${esc(NAME[c.degen] || c.degen)}</span></div>
+      <div class="stats">
+        <div class="st" style="--c:var(--pink)"><h3>Degen Park Lanes</h3><p><span><b>${num(c.lanes.wins)}</b> wins</span><span>best <b>${num(c.lanes.best)}</b></span><span><b>${num(c.lanes.strikes)}</b> strikes</span><span>${num(c.lanes.games)} games</span></p></div>
+        <div class="st" style="--c:var(--teal)"><h3>Downhill</h3><p>${c.downhill.runs ? `<span>best <b>${num(c.downhill.best)}</b></span><span><b>${num(c.downhill.dist)}</b> m</span>` : '<span>No online runs yet.</span>'}</p></div>
+        <div class="st" style="--c:var(--gold)"><h3>Go Kart</h3><p>${k ? `<span>best <b>${fmtMs(k.ms)}</b></span><span>${esc(k.track)}</span>` : '<span>No online races yet.</span>'}</p></div>
+      </div>
+      ${c.perk ? `<p class="perk">Go-to perk: <b>${esc(c.perk.name)}</b>, unlocked ${num(c.perk.times)} times. ${esc(c.perk.up)}. Catch: ${esc(c.perk.catch.toLowerCase())}.</p>` : '<p class="perk">No perk unlocked yet. Bowl well enough and one shows up.</p>'}
+      ${note ? `<p class="note">${esc(note)}</p>` : ''}
+      <div class="acts">${c.mine ? '<button type="button" data-a="pick">Change degen</button>' : ''}${c.mine && !c.sample && tg && tg.switchInlineQuery ? '<button type="button" data-a="share">Show it in a chat</button>' : ''}<button type="button" class="q" data-a="close">Close</button></div>
+      ${picking ? '<div class="pick" role="group" aria-label="Pick your degen">' + ROSTER.map(([s, n]) => `<button type="button" data-s="${s}" aria-pressed="${s === c.degen}"><img src="${art(s)}" alt="" loading="lazy">${esc(n)}</button>`).join('') + '</div>' : ''}`;
+  }
+  async function openCard(code) {
+    lastFocus = document.activeElement; ov.hidden = false; document.body.style.overflow = 'hidden';
+    let note = '';
+    if (!API) { card = Object.assign({}, SAMPLE); note = 'This is a sample. Your real card fills in as you play in Telegram.'; }
+    else if (!code && !(tg && tg.initData)) { card = Object.assign({}, SAMPLE); note = 'Open Degen Park Games in Telegram to see your own card.'; }
+    else {
+      pc.innerHTML = '<div class="band">DEGEN PARK <small>PLAYER CARD</small></div><p class="note" style="padding-top:12px">Pulling your file...</p>';
+      try {
+        const r = await fetch(API + '/card' + (code ? '?c=' + encodeURIComponent(code) : ''), { headers: headers() });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.why === 'none' ? 'That card doesn\'t exist.' : 'The card server didn\'t answer.');
+        card = j.card; if (j.fresh) note = 'Fresh card. Bowl a game or post a run and it starts filling in.';
+      } catch (e) { card = Object.assign({}, SAMPLE); note = e.message + ' Showing a sample.'; }
+    }
+    picking = false; renderCard(note);
+    const b = pc.querySelector('.acts button'); b && b.focus();
+  }
+  function closeCard() { ov.hidden = true; document.body.style.overflow = ''; picking = false; lastFocus && lastFocus.focus && lastFocus.focus(); }
+  pc.addEventListener('click', async e => {
+    const a = e.target.closest('[data-a]'), s = e.target.closest('[data-s]');
+    if (a && a.dataset.a === 'close') return closeCard();
+    if (a && a.dataset.a === 'pick') { picking = !picking; renderCard(); return; }
+    if (a && a.dataset.a === 'share') { try { tg.switchInlineQuery('card', ['users', 'groups', 'channels']); } catch (err) { renderCard('Type the bot\'s name and "card" in any chat to post it.'); } return; }
+    if (s && card) {
+      const slug = s.dataset.s; haptic();
+      if (card.sample || !API) { card.degen = slug; picking = false; renderCard(card.sample ? 'Sample only: this pick isn\'t saved.' : ''); return; }
+      try { const r = await fetch(API + '/card/degen', { method: 'POST', headers: headers(), body: JSON.stringify({ slug }) }); const j = await r.json(); if (!j.ok) throw 0; card = j.card; picking = false; renderCard(); }
+      catch (err) { renderCard('That pick didn\'t save. Try again in a bit.'); }
+    }
+  });
+  ov.addEventListener('click', e => { if (e.target === ov) closeCard(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !ov.hidden) closeCard(); });
+  document.getElementById('mycard').addEventListener('click', () => { haptic(); openCard(''); });
+  const qCard = new URLSearchParams(location.search).get('card');
+  if (qCard) openCard(qCard);
+
 }
 </script>
 </body>
