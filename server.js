@@ -1212,10 +1212,10 @@ function withProfile(uid, name, fn) {
   const next = prev.then(async () => {
     const p = (await store.getJSON(key)) || blankProfile(uid, name);
     if (name) p.name = name;
-    const first = !p.saved; fn(p); p.saved = true; p.at = Date.now();
+    const first = !p.saved, before = xpOf(p); fn(p); p.saved = true; p.at = Date.now();
     await store.putJSON(key, p);
     if (first) await store.putJSON('cards/' + p.cid + '.json', { uid });
-    await noteChip(p);
+    await noteChip(p); await noteRace(p, before);
     return p;
   });
   profileLocks.set(key, next.catch(() => {}));
@@ -1301,6 +1301,22 @@ async function noteChip(p) {
       text: '<b>Chip check</b>\n' + escH(b.wait[uid].name) + ' unlocked ' + escH(degenName(un.own)) + ' and is due their 3D chip. Give it to them?' });
   } catch (e) { console.error('chip note', e.message); }
 }
+// race to 10: the first 3 players to reach 10 Park XP from now on take the last OG collector spots
+// (the 1 and 5 chips). Jess, Starr and HotMamaJess already have theirs, so the park owner's own ids and the
+// players mapped to OG_SLUGS don't count. This only keeps the list and tells the park owner; no chip is given here.
+const RACE_AT = 10, RACE_SPOTS = 3, OG_SLUGS = new Set(String(env.OG_SLUGS || 'dicey,starr').split(',').map(x => x.trim()));
+async function noteRace(p, before) {
+  try {
+    const xp = xpOf(p), uid = String(p.uid); if (before >= RACE_AT || xp < RACE_AT) return;
+    if (CHIP_BOSS.has(uid) || OG_SLUGS.has(DEGEN_MAP.get(uid)) || /^guest-/.test(uid)) return;
+    const b = await chips(); b.race = b.race || [];
+    if (b.race.length >= RACE_SPOTS || b.race.some(r => r.uid === uid)) return;
+    b.race.push({ uid, name: p.name || 'A player', at: Date.now() }); await saveChips();
+    const n = b.race.length;
+    for (const boss of CHIP_BOSS) await tg('sendMessage', { chat_id: boss, parse_mode: 'HTML',
+      text: '<b>Race to 10</b>\n' + escH(p.name || 'A player') + ' just reached 10 Park XP and takes OG spot ' + n + ' of ' + RACE_SPOTS + '.' + (n === RACE_SPOTS ? ' That fills all three.' : '') });
+  } catch (e) { console.error('race', e.message); }
+}
 // the Give the chip / Not now buttons, pressed by the park owner
 async function onChipButton(q) {
   const m = /^chip:([yn]):(\d{3,15})$/.exec(q.data || ''); if (!m) return false;
@@ -1318,8 +1334,10 @@ async function onChipButton(q) {
 async function chipList(chatId, fromId) {
   if (!CHIP_BOSS.has(String(fromId))) return false;
   const b = await chips(), rows = Object.entries(b.wait).sort((x, y) => x[1].at - y[1].at).slice(0, 20);
-  if (!rows.length) { await tg('sendMessage', { chat_id: chatId, text: 'No chips waiting. You get a message here when someone unlocks their degen.' }); return true; }
-  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '<b>Chips waiting on you</b>\n' + rows.map(([, w], i) => (i + 1) + '. ' + escH(w.name) + ' \u00b7 ' + escH(degenName(w.slug))).join('\n'),
+  const race = (b.race || []).map((r, i) => (i + 1) + '. ' + escH(r.name)).join('\n');
+  const raceText = '<b>Race to 10 (OG spots)</b>\n' + (race || 'Nobody yet.') + ((b.race || []).length < RACE_SPOTS ? '\n' + (RACE_SPOTS - (b.race || []).length) + ' spot(s) open.' : '');
+  if (!rows.length) { await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: 'No chips waiting. You get a message here when someone unlocks their degen.\n\n' + raceText }); return true; }
+  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '<b>Chips waiting on you</b>\n' + rows.map(([, w], i) => (i + 1) + '. ' + escH(w.name) + ' \u00b7 ' + escH(degenName(w.slug))).join('\n') + '\n\n' + raceText,
     reply_markup: { inline_keyboard: rows.map(([uid, w], i) => [{ text: (i + 1) + '. Give ' + w.name.slice(0, 20) + ' the chip', callback_data: 'chip:y:' + uid }]) } });
   return true;
 }
