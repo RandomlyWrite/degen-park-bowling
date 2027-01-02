@@ -1248,6 +1248,8 @@ const topKey = o => Object.keys(o || {}).sort((a, b) => o[b] - o[a])[0] || null;
 // Nobody can play as someone else's degen. Park XP: 1 per finished game, run or race, +2 per bowling win.
 const STARTERS = ['kyro', 'nasty'];
 const OWN_XP = 10;
+// OPEN_NOW on Railway: Telegram ids whose own degen is open from the start, no XP wait (the park owner, say).
+const OPEN_NOW = new Set(String(env.OPEN_NOW || '').split(',').map(x => x.trim()).filter(x => /^\d{3,15}$/.test(x)));
 const xpOf = p => p.lanes.games + 2 * p.lanes.wins + p.downhill.runs + p.kart.races + ((p.putt && p.putt.rounds) || 0) + 2 * ((p.putt && p.putt.wins) || 0);
 // card tiers by Park XP. Cosmetic only: a tier changes how the card looks, nothing else.
 const TIERS = [{ id: 'paper', name: 'Paper', at: 0 }, { id: 'neon', name: 'Neon', at: 25 }, { id: 'foil', name: 'Foil', at: 100 }];
@@ -1264,7 +1266,7 @@ async function degenOpen(u, slug) {
 }
 function unlocks(p) {
   const own = DEGEN_MAP.get(String(p.uid)) || null, xp = xpOf(p);
-  const open = STARTERS.slice(); if (own && xp >= OWN_XP && !open.includes(own)) open.push(own);
+  const open = STARTERS.slice(); if (own && (xp >= OWN_XP || OPEN_NOW.has(String(p.uid))) && !open.includes(own)) open.push(own);
   return { own, xp, open };
 }
 function cardView(p, mine) {
