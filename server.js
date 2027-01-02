@@ -977,6 +977,7 @@ async function api(req, path) {
     if (g.status !== 'lobby' || seat < 0) return err('Join first.');
     const slug = String(body.slug || ''), name = String(body.name || '').slice(0, 30);
     if (ROSTER_SLUGS.size && !ROSTER_SLUGS.has(slug)) return err('Unknown character.');
+    if (!(await degenOpen(u, slug))) return err('That degen is locked for you. Kyro and Nasty are open, and your own unlocks as you play.');
     if (g.seats.some((s, i) => i !== seat && s.slug === slug)) return err('Someone already picked that one.');
     g.seats[seat].slug = slug; g.seats[seat].charName = name || slug; bump(g); postLobby(g);
   } else if (path === '/api/lanes/leave') {
@@ -1034,7 +1035,7 @@ async function ensureWebhook() {
   await tg('setMyCommands', { commands: [{ command: 'bowl', description: 'Open a bowling lane for this group' }, { command: 'lanes', description: 'Group leaderboard' }] });
 }
 
-const TYPES = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', mp3: 'audio/mpeg', woff2: 'font/woff2' };
+const TYPES = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', mp3: 'audio/mpeg', woff2: 'font/woff2', mp4: 'video/mp4', gif: 'image/gif' };
 // the hub's game list; add a row here (and its files under public/) to drop in a new game
 const GAMES = [
   { id: 'lanes', name: 'Degen Park Lanes', path: '/lanes/', live: true },
@@ -1110,6 +1111,8 @@ const INVITE_DAYS = 7;
 const INVITES = [
   { id: 'lanes', title: 'Bowl: open a Degen Park lane', desc: '1 to 4 bowlers. Everyone who taps Join lands on the same lane.',
     thumb: '/lanes/assets/thumbs/bender.jpg', button: 'Join the lane',
+    // short gameplay clips recorded from the real game (tools/clips.js); each becomes its own invite to pick from
+    clips: [{ file: 'strike', title: 'Bowl: strike clip', w: 360, h: 640, s: 5 }, { file: 'gutter', title: 'Bowl: gutter clip', w: 360, h: 640, s: 5 }],
     text: (who, room) => '\ud83c\udfb3 <b>Degen Park Lanes</b>\n' + escH(who) + ' opened lane ' + room + '. Up to 4 bowlers. Tap Join, pick your degen, and ' + escH(who) + ' starts it.',
     link: room => APP_LINK ? APP_LINK + '?startapp=lanes_' + room : PUBLIC_URL + '/lanes/?g=' + room },
   // { id: 'putt', title: 'Putt: open a Degen Park course', ... link: room => APP_LINK + '?startapp=putt_' + room },
@@ -1124,10 +1127,18 @@ async function onInline(q) {
   for (const x of (wantCard ? [] : rows.length ? rows : INVITES)) {
     const room = newId();
     await store.putJSON('invites/' + room + '.json', { game: x.id, host, at: Date.now() });
-    results.push({ type: 'article', id: x.id + '-' + room, title: x.title, description: x.desc,
-      thumbnail_url: PUBLIC_URL ? PUBLIC_URL + x.thumb : undefined,
-      input_message_content: { message_text: x.text(who, room), parse_mode: 'HTML' },
-      reply_markup: { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] } });
+    const kb = { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] };
+    if (PUBLIC_URL && x.clips && x.clips.length) {
+      // the same lane behind every clip: whichever one they send, the Join button opens this room
+      for (const c of x.clips) results.push({ type: 'mpeg4_gif', id: x.id + '-' + c.file + '-' + room, title: c.title,
+        mpeg4_url: PUBLIC_URL + '/invites/' + c.file + '.mp4', mpeg4_width: c.w, mpeg4_height: c.h, mpeg4_duration: c.s,
+        thumbnail_url: PUBLIC_URL + '/invites/' + c.file + '.jpg', thumbnail_mime_type: 'image/jpeg',
+        caption: x.text(who, room), parse_mode: 'HTML', reply_markup: kb });
+    } else {
+      results.push({ type: 'article', id: x.id + '-' + room, title: x.title, description: x.desc,
+        thumbnail_url: PUBLIC_URL ? PUBLIC_URL + x.thumb : undefined,
+        input_message_content: { message_text: x.text(who, room), parse_mode: 'HTML' }, reply_markup: kb });
+    }
   }
   if (!want || wantCard) { const c = await cardInline(host.id); if (c) results.push(c); }
   await tg('answerInlineQuery', { inline_query_id: q.id, results, cache_time: 0, is_personal: true });
@@ -1155,10 +1166,15 @@ async function getOrInvite(id) {
 // GET  /api/card          your own card (Telegram sign-in in the x-init header)
 // GET  /api/card?c=CARD   someone's card by its card code (no Telegram id in links)
 // POST /api/card/degen    {slug} pick the degen on the front
+// Cards evolve with Park XP: Paper, then Neon at 25, then Foil at 100. Locks: see unlocks() below.
 // Inline: typing "card" after @bot offers your card as a message with a See the card button.
 // Play chips only: nothing here holds or moves money.
-// the 38 degens a card can show (same cast as the games)
-const CARD_DEGENS = new Set('adam alex ayebae bandi bender brad cait cam clariza corn cryptodiva cscore dicey esi fruitblood hazey jessica jhonny kham klopp kyro lazerpussy lokusjay loveme luckylady martin michelle mopp nasty ren rivermama runutz sib sin spitfire starr sunny vibe'.split(' '));
+// the degens a card can show: the 38 bowlers plus 9 cut out for the cards (same cast as the games)
+const CARD_DEGENS = new Set('adam alex ayebae bandi bender brad brinny cait cam clariza clit corn cryptodiva cscore dicey esi fruitblood gemini hazey jessica jhonny kham klopp kyro lazerpussy lokusjay lori loveme luckylady martin michelle mopp nasty q remy ren rivermama runutz sammy sib sin spitfire starr sunny swan unholygod vibe'.split(' '));
+// who plays which degen: DEGEN_MAP on Railway, "telegramId:slug,telegramId:slug". Kept out of the repo
+// on purpose (it names real accounts). A mapped player's card starts on their own degen; they can still change it.
+const DEGEN_MAP = new Map(String(env.DEGEN_MAP || '').split(',').map(x => x.trim().split(':')).filter(([i, s]) => /^\d{3,15}$/.test(i || '') && CARD_DEGENS.has(s)));
+const CARD_ONLY_ART = new Set(['brinny', 'clit', 'gemini', 'lori', 'q', 'remy', 'sammy', 'swan', 'unholygod']); // art in public/cards/
 const KART_TRACKS = { strip: 'Vegas Strip Loop', ravine: 'Rug Pull Ravine', graveyard: 'Graveyard Shift', pier: 'Degen Park Pier' };
 // titles, first match wins. Placeholders: rename freely.
 const TITLES = [
@@ -1174,7 +1190,7 @@ const TITLES = [
 ];
 const blankProfile = (uid, name) => ({ uid, name, cid: newId(), degen: null,
   lanes: { games: 0, wins: 0, best: 0, strikes: 0, spares: 0, bowled: {}, perks: {} },
-  downhill: { runs: 0, best: 0, dist: 0 }, kart: { races: 0, best: {} }, at: Date.now() });
+  downhill: { runs: 0, best: 0, dist: 0 }, kart: { races: 0, best: {} }, putt: { rounds: 0, wins: 0, best: null }, at: Date.now() });
 const profileLocks = new Map();
 function withProfile(uid, name, fn) {
   const key = 'players/' + uid + '.json';
@@ -1215,16 +1231,53 @@ async function recordBoard(game, board, u, e) {
     });
   } catch (err) { console.error('card board', err.message); }
 }
+// putt-putt feeds Park XP the same way once it joins the hub (see PARK-XP.md): one call per finished round.
+// r = { strokes, par, won } where won is true only when it beat at least one other player.
+async function recordPutt(u, r) {
+  try {
+    await withProfile(u.id, u.name, p => {
+      const P = p.putt || (p.putt = { rounds: 0, wins: 0, best: null });
+      P.rounds++; if (r && r.won) P.wins++;
+      const d = r && Number.isFinite(r.strokes) && Number.isFinite(r.par) ? r.strokes - r.par : null;
+      if (d !== null && (P.best === null || P.best === undefined || d < P.best)) P.best = d;
+    });
+  } catch (err) { console.error('card putt', err.message); }
+}
 const topKey = o => Object.keys(o || {}).sort((a, b) => o[b] - o[a])[0] || null;
+// unlocks: everyone starts with Kyro and Nasty. A player's own degen (from DEGEN_MAP) unlocks at OWN_XP Park XP.
+// Nobody can play as someone else's degen. Park XP: 1 per finished game, run or race, +2 per bowling win.
+const STARTERS = ['kyro', 'nasty'];
+const OWN_XP = 10;
+const xpOf = p => p.lanes.games + 2 * p.lanes.wins + p.downhill.runs + p.kart.races + ((p.putt && p.putt.rounds) || 0) + 2 * ((p.putt && p.putt.wins) || 0);
+// card tiers by Park XP. Cosmetic only: a tier changes how the card looks, nothing else.
+const TIERS = [{ id: 'paper', name: 'Paper', at: 0 }, { id: 'neon', name: 'Neon', at: 25 }, { id: 'foil', name: 'Foil', at: 100 }];
+function tierOf(xp) {
+  let i = 0; while (i + 1 < TIERS.length && xp >= TIERS[i + 1].at) i++;
+  const t = TIERS[i], n = TIERS[i + 1];
+  return { id: t.id, name: t.name, next: n ? { name: n.name, at: n.at } : null };
+}
+// used by the bowling lobby: can this player bowl as this degen?
+async function degenOpen(u, slug) {
+  if (!u || !u.id) return STARTERS.includes(slug);
+  const p = (await store.getJSON('players/' + u.id + '.json')) || blankProfile(u.id, u.name);
+  return unlocks(p).open.includes(slug);
+}
+function unlocks(p) {
+  const own = DEGEN_MAP.get(String(p.uid)) || null, xp = xpOf(p);
+  const open = STARTERS.slice(); if (own && xp >= OWN_XP && !open.includes(own)) open.push(own);
+  return { own, xp, open };
+}
 function cardView(p, mine) {
-  const degen = p.degen || topKey(p.lanes.bowled) || 'bender';
+  const un = unlocks(p);
+  const degen = p.degen && un.open.includes(p.degen) ? p.degen : (un.own && un.open.includes(un.own) ? un.own : 'kyro');
   const perkId = topKey(p.lanes.perks), perk = perkId ? M.PERKS[perkId] : null;
   return { name: p.name, degen, title: TITLES.find(([t]) => t(p))[1],
     lanes: { games: p.lanes.games, wins: p.lanes.wins, best: p.lanes.best, strikes: p.lanes.strikes },
     downhill: { runs: p.downhill.runs, best: p.downhill.best, dist: p.downhill.dist },
     kart: { races: p.kart.races, best: Object.keys(p.kart.best).map(t => ({ track: KART_TRACKS[t], ms: p.kart.best[t] })) },
     perk: perk ? { name: perk.name, up: perk.up, catch: perk.catch, times: p.lanes.perks[perkId] } : null,
-    card: p.cid, mine: !!mine };
+    card: p.cid, mine: !!mine, xp: un.xp, tier: tierOf(un.xp),
+    unlock: mine ? { open: un.open, own: un.own, ownAt: OWN_XP } : undefined };
 }
 async function cardsApi(req, path) {
   const url = new URL(req.url);
@@ -1243,6 +1296,8 @@ async function cardsApi(req, path) {
     const u = whoIs(req); if (!u) return json({ ok: false, why: 'auth' }, 401);
     const b = await req.json().catch(() => ({})); const slug = String(b.slug || '');
     if (!CARD_DEGENS.has(slug)) return json({ ok: false, why: 'slug' }, 400);
+    const cur = (await store.getJSON('players/' + u.id + '.json')) || blankProfile(u.id, u.name);
+    if (!unlocks(cur).open.includes(slug)) return json({ ok: false, why: 'locked' }, 403);
     const p = await withProfile(u.id, u.name, q => { q.degen = slug; });
     return json({ ok: true, card: cardView(p, true) });
   }
@@ -1252,13 +1307,13 @@ const fmtMs = ms => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':
 async function cardInline(uid) {
   const p = await store.getJSON('players/' + uid + '.json'); if (!p || !p.saved) return null;
   const v = cardView(p), k = v.kart.best.sort((a, b) => a.ms - b.ms)[0];
-  const lines = ['\ud83e\udeaa <b>' + escH(v.name) + '</b> \u00b7 ' + escH(v.title),
+  const lines = ['\ud83e\udeaa <b>' + escH(v.name) + '</b> \u00b7 ' + escH(v.title) + ' \u00b7 ' + v.tier.name + ' card',
     'Lanes: ' + v.lanes.wins + ' wins, best ' + v.lanes.best + ', ' + v.lanes.strikes + ' strikes',
     'Downhill: best ' + v.downhill.best + ', ' + v.downhill.dist + ' m',
     'Go Kart: ' + (k ? fmtMs(k.ms) + ' on ' + escH(k.track) : 'no races yet')];
   const link = APP_LINK ? APP_LINK + '?startapp=card_' + v.card : PUBLIC_URL + '/?card=' + v.card;
-  return { type: 'article', id: 'card-' + v.card + '-' + Date.now().toString(36), title: 'Show my player card', description: v.title + ' \u00b7 ' + v.lanes.wins + ' bowling wins',
-    thumbnail_url: PUBLIC_URL ? PUBLIC_URL + '/lanes/assets/thumbs/' + v.degen + '.jpg' : undefined,
+  return { type: 'article', id: 'card-' + v.card + '-' + Date.now().toString(36), title: 'Show my player card', description: v.tier.name + ' card \u00b7 ' + v.title + ' \u00b7 ' + v.lanes.wins + ' bowling wins',
+    thumbnail_url: PUBLIC_URL ? PUBLIC_URL + (CARD_ONLY_ART.has(v.degen) ? '/cards/thumbs/' : '/lanes/assets/thumbs/') + v.degen + '.jpg' : undefined,
     input_message_content: { message_text: lines.join('\n'), parse_mode: 'HTML' },
     reply_markup: { inline_keyboard: [[{ text: 'See the card', url: link }]] } };
 }

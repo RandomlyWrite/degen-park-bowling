@@ -100,7 +100,37 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 .pick button{background:var(--paper2);border:0;padding:4px 2px 3px;color:var(--ink);font-size:11px;box-shadow:2px 2px 0 rgba(0,0,0,.6)}
 .pick button[aria-pressed="true"]{outline:3px solid var(--pink);outline-offset:-3px}
 .pick img{display:block;height:62px;margin:0 auto 2px;max-width:100%;object-fit:contain}
+.pick button.lk{cursor:not-allowed}
+.pick button.lk img{filter:grayscale(1) brightness(.35)}
+.pick button small{display:block;font-size:10px;color:var(--gold);line-height:1.2}
+.pc .xp{margin:2px 14px 10px;font-size:13.5px}
+.pc .xp p{margin:0 0 5px}.pc .xp .how{font-size:12px;color:var(--muted);margin:5px 0 0}
+.pc .xp .bar{height:10px;background:#0d0b10;box-shadow:inset 0 0 0 2px #3a3246}
+.pc .xp .bar i{display:block;height:100%;background:var(--lime)}
 @media(prefers-reduced-motion:reduce){.pc,.mycard{transform:none!important}}
+/* card tiers: Paper (start), Neon (25 Park XP), Foil (100 Park XP). Looks only. */
+.pc .stamp{position:absolute;right:10px;top:40px;z-index:3;font:400 12px "Bowlby One SC",Impact,sans-serif;letter-spacing:.06em;padding:3px 8px;transform:rotate(4deg);background:var(--paper2);color:var(--ink);box-shadow:2px 2px 0 #000}
+.pc.t-neon{background:#0d0b10;box-shadow:0 0 0 2px var(--pink),0 0 18px 2px rgba(255,79,163,.55),7px 8px 0 rgba(0,0,0,.7)}
+.pc.t-neon .band{background:#0d0b10;color:var(--pink);text-shadow:0 0 6px var(--pink),0 0 14px rgba(255,79,163,.7);border-bottom:2px solid var(--pink)}
+.pc.t-neon .band small{color:var(--teal);text-shadow:0 0 6px rgba(95,243,224,.8)}
+.pc.t-neon .face{background:radial-gradient(ellipse 60% 55% at 50% 38%,rgba(95,243,224,.28),transparent 70%),repeating-linear-gradient(90deg,rgba(255,79,163,.07) 0 2px,transparent 2px 22px),linear-gradient(#150f1f,#07060a)}
+.pc.t-neon .face img{filter:drop-shadow(0 0 7px rgba(95,243,224,.75)) drop-shadow(5px 6px 0 rgba(0,0,0,.7))}
+.pc.t-neon .stamp{background:#0d0b10;color:var(--teal);box-shadow:0 0 0 2px var(--teal),0 0 12px rgba(95,243,224,.7);animation:flick 4.5s infinite}
+.pc.t-neon .st{background:#15111c}
+@keyframes flick{0%,91%,95%,100%{opacity:1}93%{opacity:.35}}
+.pc.t-foil{border:3px solid transparent;background:linear-gradient(#0f0c14,#0f0c14) padding-box,conic-gradient(from 30deg,#ffd23f,#ff4fa3,#5ff3e0,#39ff88,#ffd23f,#ff4fa3,#ffd23f) border-box;box-shadow:0 0 16px rgba(255,210,63,.35),7px 8px 0 rgba(0,0,0,.7)}
+.pc.t-foil .band{background:linear-gradient(100deg,#b8860b,#ffd23f 30%,#fff3b0 45%,#ffd23f 60%,#b8860b);color:#0d0b10}
+.pc.t-foil .face{background:radial-gradient(ellipse 60% 55% at 50% 38%,rgba(255,210,63,.3),transparent 70%),linear-gradient(#1c1626,#07060a)}
+.pc.t-foil .face::before{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;mix-blend-mode:color-dodge;opacity:.55;
+  background:linear-gradient(115deg,transparent 20%,rgba(255,79,163,.55) 35%,rgba(255,210,63,.6) 45%,rgba(95,243,224,.55) 55%,transparent 70%);background-size:250% 100%;animation:sheen 5s linear infinite}
+.pc.t-foil .stamp{background:linear-gradient(100deg,#b8860b,#ffd23f 40%,#fff3b0 50%,#ffd23f 60%,#b8860b);color:#0d0b10}
+.pc.t-foil .st{background:#1a1522}
+@keyframes sheen{from{background-position:120% 0}to{background-position:-120% 0}}
+.pc .tiers{display:flex;gap:6px;flex-wrap:wrap;margin:0 14px 12px}
+.pc .tiers button{font:700 12px "Space Grotesk";border:0;padding:5px 9px;background:var(--paper2);color:var(--ink);box-shadow:2px 2px 0 #000}
+.pc .tiers button[aria-pressed="true"]{background:var(--teal);color:#0d0b10}
+.pc .xp .bar.t i{background:var(--pink)}
+@media(prefers-reduced-motion:reduce){.pc.t-neon .stamp,.pc.t-foil .face::before{animation:none}}
 </style>
 <script>window.DPG_API = '/api';</script>
 </head>
@@ -142,7 +172,9 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   g.putImageData(d, 0, 0);
   document.documentElement.style.setProperty('--grain', 'url(' + c.toDataURL() + ')');
 
-  const art = s => 'lanes/assets/cutouts/' + s + '.webp';
+  // degens cut out for the player cards (Jan 2) live in cards/; the rest are the bowling set
+  const CARD_ONLY = new Set(['brinny', 'clit', 'gemini', 'lori', 'q', 'remy', 'sammy', 'swan', 'unholygod']);
+  const art = s => (CARD_ONLY.has(s) ? 'cards/cutouts/' : 'lanes/assets/cutouts/') + s + '.webp';
   const GAMES = [
     { id: 'bowling', name: 'Degen Park Lanes', tag: '1 to 4 players, one phone or your whole group', c: '#ff4fa3', who: 'bender',
       scene: 'repeating-linear-gradient(90deg,#5a3a22 0 9px,#6b4628 9px 18px),#5a3a22',
@@ -191,9 +223,10 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 
   // ---- player card: your degen, a title you earn, your bests in all three games. Play chips only.
   const API = window.DPG_API || '';
-  const ROSTER = [["adam","Adam"],["alex","Alex"],["ayebae","Ayebae"],["bandi","Bandi"],["bender","Bender"],["brad","Brad"],["cait","Cait"],["cam","Cam"],["clariza","Clariza"],["corn","Corn"],["cryptodiva","Cryptodiva"],["cscore","Cscore"],["dicey","Dicey"],["esi","Esi"],["fruitblood","Fruitblood"],["hazey","Hazey"],["jessica","Jessica"],["jhonny","Jhonny"],["kham","Kham"],["klopp","Klopp"],["kyro","Kyro"],["lazerpussy","Lazerpussy"],["lokusjay","Lokusjay"],["loveme","Loveme"],["luckylady","Luckylady"],["martin","Martin"],["michelle","Michelle"],["mopp","Mopp"],["nasty","Nasty"],["ren","Ren"],["rivermama","Rivermama"],["runutz","Runutz"],["sib","Sib"],["sin","Sin"],["spitfire","Spitfire"],["starr","Starr"],["sunny","Sunny"],["vibe","Vibe"]];
+  const ROSTER = [["adam","Adam"],["alex","Alex"],["ayebae","Ayebae"],["bandi","Bandi"],["bender","Bender"],["brad","Brad"],["brinny","Brinny"],["cait","Cait"],["cam","Cam"],["clariza","Clariza"],["clit","Clit"],["corn","Corn"],["cryptodiva","Cryptodiva"],["cscore","Cscore"],["dicey","Dicey"],["esi","Esi"],["fruitblood","Fruitblood"],["gemini","Gemini"],["hazey","Hazey"],["jessica","Jessica"],["jhonny","Jhonny"],["kham","Kham"],["klopp","Klopp"],["kyro","Kyro"],["lazerpussy","Lazerpussy"],["lokusjay","Lokusjay"],["lori","Lori"],["loveme","Loveme"],["luckylady","Luckylady"],["martin","Martin"],["michelle","Michelle"],["mopp","Mopp"],["nasty","Nasty"],["q","Q"],["remy","Remy"],["ren","Ren"],["rivermama","Rivermama"],["runutz","Runutz"],["sammy","Sammy"],["sib","Sib"],["sin","Sin"],["spitfire","Spitfire"],["starr","Starr"],["sunny","Sunny"],["swan","Swan"],["unholygod","Unholygod"],["vibe","Vibe"]];
   const NAME = Object.fromEntries(ROSTER);
-  const SAMPLE = { name: 'You', degen: 'bender', title: 'Gutter Regular', sample: true, mine: true,
+  const SAMPLE = { name: 'You', degen: 'kyro', title: 'Gutter Regular', sample: true, mine: true, xp: 7,
+    unlock: { open: ['kyro', 'nasty'], own: 'bender', ownAt: 10 },
     lanes: { games: 7, wins: 2, best: 118, strikes: 14 }, downhill: { runs: 23, best: 4820, dist: 1260 },
     kart: { races: 9, best: [{ track: 'Vegas Strip Loop', ms: 83412 }] }, perk: { name: 'Heavy Bag', up: 'Ball rolls faster and hits harder', catch: 'Aim arrow swings faster', times: 5 } };
   const ov = document.getElementById('cardov'), pc = document.getElementById('pc');
@@ -201,9 +234,26 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   const fmtMs = ms => { const x = ms / 1000, m = Math.floor(x / 60); return m + ':' + (x - m * 60).toFixed(2).padStart(5, '0'); };
   const num = n => Number(n || 0).toLocaleString('en-US');
   function headers() { const h = { 'content-type': 'application/json' }; if (tg && tg.initData) h['x-init'] = tg.initData; return h; }
+  const TIERS = [{ id: 'paper', name: 'Paper', at: 0 }, { id: 'neon', name: 'Neon', at: 25 }, { id: 'foil', name: 'Foil', at: 100 }];
+  function tierOf(xp) { let i = 0; while (i + 1 < TIERS.length && xp >= TIERS[i + 1].at) i++; const n = TIERS[i + 1]; return { id: TIERS[i].id, name: TIERS[i].name, next: n ? { name: n.name, at: n.at } : null }; }
+  let previewTier = null; // sample card only: try the Neon and Foil looks
+  const tierFor = c => c.sample && previewTier ? tierOf(TIERS.find(t => t.id === previewTier).at) : (c.tier || tierOf(c.xp || 0));
+  const isOpen = (c, s) => !c.unlock || c.unlock.open.indexOf(s) >= 0;
+  function xpLine(c) {
+    const u = c.unlock, own = u.own, got = own && u.open.indexOf(own) >= 0, pct = own ? Math.min(100, Math.round(c.xp / u.ownAt * 100)) : 100;
+    const msg = !own ? 'Kyro and Nasty are open to everyone. Your own degen isn\'t in the park records yet.'
+      : got ? 'You unlocked ' + (NAME[own] || own) + '.' : 'Play to unlock ' + (NAME[own] || own) + ': ' + num(Math.max(0, u.ownAt - c.xp)) + ' more Park XP.';
+    const t = tierOf(c.xp || 0), nx = t.next, prev = TIERS.find(x => x.id === t.id).at;
+    const tmsg = nx ? 'Card: ' + t.name + '. ' + nx.name + ' card at ' + nx.at + ' Park XP, ' + num(nx.at - c.xp) + ' to go.' : 'Card: Foil. That\'s the top tier.';
+    const tpct = nx ? Math.min(100, Math.round((c.xp - prev) / (nx.at - prev) * 100)) : 100;
+    return `<div class="xp"><p><b>Park XP ${num(c.xp)}</b> · ${esc(msg)}</p>${own && !got ? `<div class="bar" role="progressbar" aria-label="Own degen unlock" aria-valuemin="0" aria-valuemax="${u.ownAt}" aria-valuenow="${c.xp}"><i style="width:${pct}%"></i></div>` : ''}
+      <p style="margin-top:8px">${esc(tmsg)}</p>${nx ? `<div class="bar t" role="progressbar" aria-label="Next card tier" aria-valuemin="${prev}" aria-valuemax="${nx.at}" aria-valuenow="${c.xp}"><i style="width:${tpct}%"></i></div>` : ''}
+      <p class="how">1 XP per finished game, run or race. A bowling win adds 2.</p></div>`;
+  }
   function renderCard(note) {
-    const c = card, k = (c.kart.best || []).slice().sort((a, b) => a.ms - b.ms)[0];
-    pc.innerHTML = `<div class="band">DEGEN PARK <small>${c.sample ? 'SAMPLE CARD' : 'PLAYER CARD' + (c.card ? ' · No. ' + esc(c.card) : '')}</small></div>
+    const c = card, k = (c.kart.best || []).slice().sort((a, b) => a.ms - b.ms)[0], tier = tierFor(c);
+    pc.className = 'pc t-' + tier.id;
+    pc.innerHTML = `<span class="stamp">${esc(tier.name.toUpperCase())}</span><div class="band">DEGEN PARK <small>${c.sample ? 'SAMPLE CARD' : 'PLAYER CARD' + (c.card ? ' · No. ' + esc(c.card) : '')}</small></div>
       <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}"></div>
       <div class="who"><b>${esc(c.name)}</b><span class="ttl">${esc(c.title)}</span><span class="as">Plays as ${esc(NAME[c.degen] || c.degen)}</span></div>
       <div class="stats">
@@ -211,15 +261,18 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
         <div class="st" style="--c:var(--teal)"><h3>Downhill</h3><p>${c.downhill.runs ? `<span>best <b>${num(c.downhill.best)}</b></span><span><b>${num(c.downhill.dist)}</b> m</span>` : '<span>No online runs yet.</span>'}</p></div>
         <div class="st" style="--c:var(--gold)"><h3>Go Kart</h3><p>${k ? `<span>best <b>${fmtMs(k.ms)}</b></span><span>${esc(k.track)}</span>` : '<span>No online races yet.</span>'}</p></div>
       </div>
+      ${c.mine && c.unlock ? xpLine(c) : ''}
       ${c.perk ? `<p class="perk">Go-to perk: <b>${esc(c.perk.name)}</b>, unlocked ${num(c.perk.times)} times. ${esc(c.perk.up)}. Catch: ${esc(c.perk.catch.toLowerCase())}.</p>` : '<p class="perk">No perk unlocked yet. Bowl well enough and one shows up.</p>'}
+      ${c.sample ? `<div class="tiers" role="group" aria-label="Try the card tiers"><span class="note" style="margin:0;align-self:center">Try the look:</span>${TIERS.map(t => `<button type="button" data-t="${t.id}" aria-pressed="${tier.id === t.id}">${t.name}${t.at ? ' · ' + t.at + ' XP' : ''}</button>`).join('')}</div>` : ''}
       ${note ? `<p class="note">${esc(note)}</p>` : ''}
       <div class="acts">${c.mine ? '<button type="button" data-a="pick">Change degen</button>' : ''}${c.mine && !c.sample && tg && tg.switchInlineQuery ? '<button type="button" data-a="share">Show it in a chat</button>' : ''}<button type="button" class="q" data-a="close">Close</button></div>
-      ${picking ? '<div class="pick" role="group" aria-label="Pick your degen">' + ROSTER.map(([s, n]) => `<button type="button" data-s="${s}" aria-pressed="${s === c.degen}"><img src="${art(s)}" alt="" loading="lazy">${esc(n)}</button>`).join('') + '</div>' : ''}`;
+      ${picking ? '<div class="pick" role="group" aria-label="Pick your degen">' + ROSTER.map(([s, n]) => { const open = isOpen(c, s), own = c.unlock && c.unlock.own === s;
+        return `<button type="button" data-s="${s}" aria-pressed="${s === c.degen}"${open ? '' : ' disabled class="lk"'}><img src="${art(s)}" alt="" loading="lazy">${esc(n)}${open ? '' : `<small>${own ? 'Yours · ' + num(c.xp) + '/' + c.unlock.ownAt + ' XP' : 'Locked'}</small>`}</button>`; }).join('') + '</div>' : ''}`;
   }
   async function openCard(code) {
     lastFocus = document.activeElement; ov.hidden = false; document.body.style.overflow = 'hidden';
     let note = '';
-    if (!API) { card = Object.assign({}, SAMPLE); note = 'This is a sample. Your real card fills in as you play in Telegram.'; }
+    if (!API) { card = Object.assign({}, SAMPLE); note = 'Sample card: pretend Bender is your own degen, 3 XP from unlocking. Your real card fills in as you play in Telegram.'; }
     else if (!code && !(tg && tg.initData)) { card = Object.assign({}, SAMPLE); note = 'Open Degen Park Games in Telegram to see your own card.'; }
     else {
       pc.innerHTML = '<div class="band">DEGEN PARK <small>PLAYER CARD</small></div><p class="note" style="padding-top:12px">Pulling your file...</p>';
@@ -235,14 +288,16 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   }
   function closeCard() { ov.hidden = true; document.body.style.overflow = ''; picking = false; lastFocus && lastFocus.focus && lastFocus.focus(); }
   pc.addEventListener('click', async e => {
-    const a = e.target.closest('[data-a]'), s = e.target.closest('[data-s]');
+    const a = e.target.closest('[data-a]'), s = e.target.closest('[data-s]'), tb = e.target.closest('[data-t]');
+    if (tb && card && card.sample) { previewTier = tb.dataset.t; renderCard('Sample only: real cards change tier as you earn Park XP.'); return; }
     if (a && a.dataset.a === 'close') return closeCard();
     if (a && a.dataset.a === 'pick') { picking = !picking; renderCard(); return; }
     if (a && a.dataset.a === 'share') { try { tg.switchInlineQuery('card', ['users', 'groups', 'channels']); } catch (err) { renderCard('Type the bot\'s name and "card" in any chat to post it.'); } return; }
     if (s && card) {
       const slug = s.dataset.s; haptic();
+      if (!isOpen(card, slug)) return;
       if (card.sample || !API) { card.degen = slug; picking = false; renderCard(card.sample ? 'Sample only: this pick isn\'t saved.' : ''); return; }
-      try { const r = await fetch(API + '/card/degen', { method: 'POST', headers: headers(), body: JSON.stringify({ slug }) }); const j = await r.json(); if (!j.ok) throw 0; card = j.card; picking = false; renderCard(); }
+      try { const r = await fetch(API + '/card/degen', { method: 'POST', headers: headers(), body: JSON.stringify({ slug }) }); const j = await r.json(); if (j.why === 'locked') { renderCard('That degen is still locked.'); return; } if (!j.ok) throw 0; card = j.card; picking = false; renderCard(); }
       catch (err) { renderCard('That pick didn\'t save. Try again in a bit.'); }
     }
   });
