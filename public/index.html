@@ -263,16 +263,17 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   let previewTier = null; // sample card only: try the Neon and Foil looks
   const tierFor = c => c.sample && previewTier ? tierOf(TIERS.find(t => t.id === previewTier).at) : (c.tier || tierOf(c.xp || 0));
   // sample card, Try the look: show the chip you'd have at that tier (Dicey stands in for "your" degen)
-  function sampleChip(t) { if (API) return null; const lv = t === 'foil' ? 2 : t === 'neon' ? 1 : -1; return lv < 0 ? null : { slug: 'dicey', id: CHIPS[lv].id, name: CHIPS[lv].name, next: CHIPS[lv + 1] }; }
+  function sampleChip(t) { if (API) return null; const lv = t === 'foil' ? 2 : t === 'neon' ? 1 : -1; return lv < 0 ? { slug: 'starter', id: '10', name: 'Starter', starter: true, ownAt: 25 } : { slug: 'dicey', id: CHIPS[lv].id, name: CHIPS[lv].name, next: CHIPS[lv + 1] }; }
   const isOpen = (c, s) => !c.unlock || c.unlock.open.indexOf(s) >= 0;
   const CHIPS = [{ id: 'red', name: 'Red', at: 10 }, { id: 'green', name: 'Green', at: 25 }, { id: 'black', name: 'Black', at: 100 }, { id: 'purple', name: 'Purple', at: 500 }, { id: 'yellow', name: 'Yellow', at: 1000 }];
-  const chipSrc = ch => 'chips/' + ch.slug + '-' + ch.id + '.webp';
+  const chipSrc = ch => ch.starter ? (API ? 'chips/starter-10.webp' : 'chips/starter/starter-dice-logo-silver.webp') : 'chips/' + ch.slug + '-' + ch.id + '.webp';
   function xpLine(c) {
     const u = c.unlock, own = u.own, got = own && u.open.indexOf(own) >= 0, pct = own ? Math.min(100, Math.round(c.xp / u.ownAt * 100)) : 100;
     const msg = !own ? 'Kyro and Nasty are open to everyone. Your own degen isn\'t in the park records yet.'
       : got ? 'You unlocked ' + (NAME[own] || own) + '.' : 'Play to unlock ' + (NAME[own] || own) + ': ' + num(Math.max(0, u.ownAt - c.xp)) + ' more Park XP.';
     const t = tierOf(c.xp || 0), nx = t.next, prev = TIERS.find(x => x.id === t.id).at;
-    const ch = c.chip, cmsg = ch && ch.pending ? 'Your 3D ' + (NAME[ch.slug] || ch.slug) + ' chip is waiting on the park owner\'s OK. It shows up here once it\'s given.' : ch ? 'Your chip: ' + ch.name + (ch.next ? '. ' + ch.next.name + ' chip at ' + num(ch.next.at) + ' Park XP.' : '. That\'s the top chip.') : own && !got ? 'Unlock ' + (NAME[own] || own) + ' to get your own 3D chip.' : '';
+    const ch = c.chip, oname = own ? (NAME[own] || own) : '', cmsg = ch && ch.starter ? 'Your chip: the Degen Park Games starter.' + (ch.waiting ? ' Your own 3D ' + oname + ' chip is waiting on the park owner\'s OK.' : own ? ' Your own 3D ' + oname + ' chip can come at ' + num(ch.ownAt) + ' Park XP, once the park owner gives it.' : '')
+      : ch ? 'Your chip: ' + ch.name + (ch.next ? '. ' + ch.next.name + ' chip at ' + num(ch.next.at) + ' Park XP.' : '. That\'s the top chip.') : 'The Degen Park Games starter chip comes at 10 Park XP.';
     const tmsg = nx ? 'Card: ' + t.name + '. ' + nx.name + ' card at ' + nx.at + ' Park XP, ' + num(nx.at - c.xp) + ' to go.' : 'Card: Foil. That\'s the top tier.';
     const tpct = nx ? Math.min(100, Math.round((c.xp - prev) / (nx.at - prev) * 100)) : 100;
     return `<div class="xp"><p><b>Park XP ${num(c.xp)}</b> · ${esc(msg)}</p>${own && !got ? `<div class="bar" role="progressbar" aria-label="Own degen unlock" aria-valuemin="0" aria-valuemax="${u.ownAt}" aria-valuenow="${c.xp}"><i style="width:${pct}%"></i></div>` : ''}
@@ -284,7 +285,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     const c = card, k = (c.kart.best || []).slice().sort((a, b) => a.ms - b.ms)[0], tier = tierFor(c);
     pc.className = 'pc t-' + tier.id;
     pc.innerHTML = `<span class="stamp">${esc(tier.name.toUpperCase())}</span><div class="band">DEGEN PARK <small>${c.sample ? 'SAMPLE CARD' : 'PLAYER CARD' + (c.card ? ' · No. ' + esc(c.card) : '')}</small></div>
-      <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}">${c.chip && !c.chip.pending ? `<img class="chip" src="${chipSrc(c.chip)}" alt="${esc(c.chip.name)} ${esc(NAME[c.chip.slug] || c.chip.slug)} chip">` : ''}</div>
+      <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}">${c.chip ? `<img class="chip" src="${chipSrc(c.chip)}" alt="${c.chip.starter ? 'Degen Park Games starter chip' : esc(c.chip.name) + ' ' + esc(NAME[c.chip.slug] || c.chip.slug) + ' chip'}">` : ''}</div>
       <div class="who"><b>${esc(c.name)}</b><span class="ttl">${esc(c.title)}</span><span class="as">Plays as ${esc(NAME[c.degen] || c.degen)}</span></div>
       <div class="stats">
         <div class="st" style="--c:var(--pink)"><h3>Degen Park Lanes</h3><p><span><b>${num(c.lanes.wins)}</b> wins</span><span>best <b>${num(c.lanes.best)}</b></span><span><b>${num(c.lanes.strikes)}</b> strikes</span><span>${num(c.lanes.games)} games</span></p></div>

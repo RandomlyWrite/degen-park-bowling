@@ -1129,6 +1129,17 @@ function hubInline() {
     caption: '\ud83c\udfa1 <b>Degen Park Games</b>\nBowling, Downhill and Go Kart with the park\'s own degens.',
     parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Play Degen Park Games', url: link }]] } };
 }
+// the same gameplay clips with no lane behind them: the button opens the hub, so the card never goes stale
+function hubClips() {
+  if (!PUBLIC_URL) return [];
+  const link = APP_LINK ? APP_LINK + '?startapp=hub' : PUBLIC_URL + '/';
+  const x = INVITES.find(i => i.id === 'lanes');
+  return (x && x.clips || []).map(c => ({ type: 'mpeg4_gif', id: 'show-' + c.file + '-' + Date.now().toString(36), title: 'Show the game: ' + c.file + ' clip',
+    mpeg4_url: PUBLIC_URL + '/invites/' + c.file + '.mp4', mpeg4_width: c.w, mpeg4_height: c.h, mpeg4_duration: c.s,
+    thumbnail_url: PUBLIC_URL + '/invites/' + c.file + '.jpg', thumbnail_mime_type: 'image/jpeg',
+    caption: '\ud83c\udfb3 <b>Degen Park Games</b>\nBowling, Downhill and Go Kart with the park\'s own degens. Tap Play to pick a game.',
+    parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Play Degen Park Games', url: link }]] } }));
+}
 async function onInline(q) {
   const who = (q.from && (q.from.first_name || q.from.username)) || 'A degen';
   const host = { id: String(q.from && q.from.id), name: who };
@@ -1138,7 +1149,8 @@ async function onInline(q) {
   const wantCard = /^(card|me|my)/.test(want);
   const wantHub = /^(play|hub|game|open|park)/.test(want);
   if (!want || wantHub) { const h = hubInline(); if (h) results.push(h); }
-  for (const x of (wantCard || wantHub ? [] : rows.length ? rows : INVITES)) {
+  if (!want || wantHub || /^(show|clip|gif)/.test(want)) results.push(...hubClips());
+  for (const x of (wantCard || wantHub || /^(show|clip|gif)/.test(want) ? [] : rows.length ? rows : INVITES)) {
     const room = newId();
     await store.putJSON('invites/' + room + '.json', { game: x.id, host, at: Date.now() });
     const kb = { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] };
@@ -1273,32 +1285,38 @@ function tierOf(xp) {
   const t = TIERS[i], n = TIERS[i + 1];
   return { id: t.id, name: t.name, next: n ? { name: n.name, at: n.at } : null };
 }
-// your own 3D chip: its edge colour climbs with Park XP (standard casino colours). Nobody gets one
-// automatically: when a player's own degen opens, the park owner (CHIP_BOSS, or OPEN_NOW if that's unset)
-// gets a bot message with Give the chip / Not now, and /chips in the bot chat lists everyone still waiting.
-// Until it's given, the card says the chip is waiting, and the chip pictures stay off the web.
-const CHIP_LEVELS = [{ id: 'red', name: 'Red', at: 10 }, { id: 'green', name: 'Green', at: 25 }, { id: 'black', name: 'Black', at: 100 }, { id: 'purple', name: 'Purple', at: 500 }, { id: 'yellow', name: 'Yellow', at: 1000 }];
+// chips. At 10 Park XP every player gets the official starter chip (the Degen Park Games sign with silver
+// dice), the same for everyone. From 25 Park XP a player whose own degen is open can get their personal 3D chip,
+// whose edge colour climbs with Park XP (standard casino colours). Nobody gets a personal chip automatically:
+// the park owner (CHIP_BOSS, or OPEN_NOW if that's unset) gets a bot message with Give the chip / Not now,
+// and /chips in the bot chat lists everyone still waiting. Until it's given, the card keeps the starter chip
+// and says the personal one is waiting, and that degen's chip pictures stay off the web.
+const STARTER_AT = 10, PERSONAL_AT = 25;
+const CHIP_LEVELS = [{ id: 'green', name: 'Green', at: 25 }, { id: 'black', name: 'Black', at: 100 }, { id: 'purple', name: 'Purple', at: 500 }, { id: 'yellow', name: 'Yellow', at: 1000 }];
 const CHIP_BOSS = new Set(String(env.CHIP_BOSS || env.OPEN_NOW || '').split(',').map(x => x.trim()).filter(x => /^\d{3,15}$/.test(x)));
-let chipBook = null; // { ok: {uid: {slug, at}}, wait: {uid: {name, slug, at, held}} }, one file in the bucket
-async function chips() { if (!chipBook) { const b = await store.getJSON('chips/book.json'); chipBook = { ok: (b && b.ok) || {}, wait: (b && b.wait) || {} }; } return chipBook; }
+let chipBook = null; // { ok: {uid: {slug, at}}, wait: {uid: {name, slug, at, held}}, race: [...] }, one file in the bucket
+async function chips() { if (!chipBook) { const b = await store.getJSON('chips/book.json'); chipBook = { ok: (b && b.ok) || {}, wait: (b && b.wait) || {}, race: (b && b.race) || [] }; } return chipBook; }
 const saveChips = () => store.putJSON('chips/book.json', chipBook);
 const degenName = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+const dueChip = un => !!(un.own && un.open.includes(un.own) && un.xp >= PERSONAL_AT);
 function chipOf(un, uid, book) {
-  if (!un.own || !un.open.includes(un.own)) return null;
-  if (!book || !book.ok[String(uid)]) return { slug: un.own, pending: true };
-  let i = 0; while (i + 1 < CHIP_LEVELS.length && un.xp >= CHIP_LEVELS[i + 1].at) i++;
-  const n = CHIP_LEVELS[i + 1];
-  return { slug: un.own, id: CHIP_LEVELS[i].id, name: CHIP_LEVELS[i].name, next: n ? { name: n.name, at: n.at } : null };
+  if (un.xp < STARTER_AT) return null;
+  if (dueChip(un) && book && book.ok[String(uid)]) {
+    let i = 0; while (i + 1 < CHIP_LEVELS.length && un.xp >= CHIP_LEVELS[i + 1].at) i++;
+    const n = CHIP_LEVELS[i + 1];
+    return { slug: un.own, id: CHIP_LEVELS[i].id, name: CHIP_LEVELS[i].name, next: n ? { name: n.name, at: n.at } : null };
+  }
+  return { slug: 'starter', id: '10', name: 'Starter', starter: true, waiting: dueChip(un), own: un.own || null, ownAt: PERSONAL_AT };
 }
 const chipButtons = uid => ({ inline_keyboard: [[{ text: 'Give the chip', callback_data: 'chip:y:' + uid }, { text: 'Not now', callback_data: 'chip:n:' + uid }]] });
 // a player just became due a chip: put them on the waiting list and ask the park owner once
 async function noteChip(p) {
   try {
-    const un = unlocks(p); if (!un.own || !un.open.includes(un.own)) return;
+    const un = unlocks(p); if (!dueChip(un)) return;
     const b = await chips(), uid = String(p.uid); if (b.ok[uid] || b.wait[uid]) return;
     b.wait[uid] = { name: p.name || 'A player', slug: un.own, at: Date.now() }; await saveChips();
     for (const boss of CHIP_BOSS) await tg('sendMessage', { chat_id: boss, parse_mode: 'HTML', reply_markup: chipButtons(uid),
-      text: '<b>Chip check</b>\n' + escH(b.wait[uid].name) + ' unlocked ' + escH(degenName(un.own)) + ' and is due their 3D chip. Give it to them?' });
+      text: '<b>Chip check</b>\n' + escH(b.wait[uid].name) + ' reached ' + PERSONAL_AT + ' Park XP and is due their own 3D ' + escH(degenName(un.own)) + ' chip. Give it to them?' });
   } catch (e) { console.error('chip note', e.message); }
 }
 // race to 10: the first 3 players to reach 10 Park XP from now on take the last OG collector spots
@@ -1336,13 +1354,14 @@ async function chipList(chatId, fromId) {
   const b = await chips(), rows = Object.entries(b.wait).sort((x, y) => x[1].at - y[1].at).slice(0, 20);
   const race = (b.race || []).map((r, i) => (i + 1) + '. ' + escH(r.name)).join('\n');
   const raceText = '<b>Race to 10 (OG spots)</b>\n' + (race || 'Nobody yet.') + ((b.race || []).length < RACE_SPOTS ? '\n' + (RACE_SPOTS - (b.race || []).length) + ' spot(s) open.' : '');
-  if (!rows.length) { await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: 'No chips waiting. You get a message here when someone unlocks their degen.\n\n' + raceText }); return true; }
+  if (!rows.length) { await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: 'No chips waiting. You get a message here when someone reaches ' + PERSONAL_AT + ' Park XP with their own degen.\n\n' + raceText }); return true; }
   await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '<b>Chips waiting on you</b>\n' + rows.map(([, w], i) => (i + 1) + '. ' + escH(w.name) + ' \u00b7 ' + escH(degenName(w.slug))).join('\n') + '\n\n' + raceText,
     reply_markup: { inline_keyboard: rows.map(([uid, w], i) => [{ text: (i + 1) + '. Give ' + w.name.slice(0, 20) + ' the chip', callback_data: 'chip:y:' + uid }]) } });
   return true;
 }
 // chip pictures: /chips/<degen>-<level>.webp, served only for degens whose player was given the chip
 async function chipFile(path) {
+  if (path === '/chips/starter-10.webp') { const f = Bun.file('./chipart/starter-10.webp'); return (await f.exists()) ? new Response(f, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400' } }) : new Response('Not found', { status: 404 }); }
   const m = /^\/chips\/([a-z0-9]+)-(red|green|black|purple|yellow)(-3d)?\.webp$/.exec(path); if (!m) return null;
   const b = await chips(); if (!Object.values(b.ok).some(o => o.slug === m[1])) return new Response('Not found', { status: 404 });
   const f = Bun.file('./chipart/' + m[1] + '-' + m[2] + (m[3] || '') + '.webp');
@@ -1368,7 +1387,7 @@ function cardView(p, mine, book) {
     downhill: { runs: p.downhill.runs, best: p.downhill.best, dist: p.downhill.dist },
     kart: { races: p.kart.races, best: Object.keys(p.kart.best).map(t => ({ track: KART_TRACKS[t], ms: p.kart.best[t] })) },
     perk: perk ? { name: perk.name, up: perk.up, catch: perk.catch, times: p.lanes.perks[perkId] } : null,
-    card: p.cid, mine: !!mine, xp: un.xp, tier: tierOf(un.xp), chip: chip && chip.pending && !mine ? null : chip,
+    card: p.cid, mine: !!mine, xp: un.xp, tier: tierOf(un.xp), chip: chip && chip.starter && !mine ? Object.assign({}, chip, { waiting: false, own: null }) : chip,
     unlock: mine ? { open: un.open, own: un.own, ownAt: OWN_XP } : undefined };
 }
 async function cardsApi(req, path) {
