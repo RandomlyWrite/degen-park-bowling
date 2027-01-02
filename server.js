@@ -1011,6 +1011,7 @@ async function api(req, path) {
 
 async function onUpdate(up) {
   if (up.inline_query) return onInline(up.inline_query);
+  if (up.callback_query) { await onChipButton(up.callback_query); return; }
   const msg = up.message; if (!msg || !msg.text) return;
   const cmd = msg.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
   const chat = msg.chat, user = { id: String(msg.from.id), name: msg.from.first_name || msg.from.username || 'Bowler' };
@@ -1022,8 +1023,10 @@ async function onUpdate(up) {
     const rows = lb ? Object.values(lb.players).sort((a, b) => b.wins - a.wins || b.best - a.best).slice(0, 10)
       .map((e, i) => (i + 1) + '. ' + escH(e.name) + ' \u2014 ' + e.wins + ' wins, best ' + e.best + ', ' + e.strikes + ' strikes' + (e.side ? ', ' + e.side + ' side hustle' : '')) : [];
     await tg('sendMessage', { chat_id: chat.id, parse_mode: 'HTML', text: '<b>Degen Park Lanes leaderboard</b>\n' + (rows.join('\n') || 'No games yet. Type /bowl to start one.') });
+  } else if (cmd === '/chips' && chat.type === 'private') {
+    await chipList(chat.id, msg.from.id);
   } else if (cmd === '/start' || cmd === '/help') {
-    const kb = APP_LINK ? { inline_keyboard: [[{ text: 'Open Degen Park Games', url: APP_LINK }]] } : undefined;
+    const kb = APP_LINK ? { inline_keyboard: [[{ text: 'Open Degen Park Games', url: APP_LINK + '?startapp=hub' }]] } : undefined;
     await tg('sendMessage', { chat_id: chat.id, text: 'Degen Park Games: bowling, Downhill and Go Kart. Add me to a group and type /bowl to open a bowling lane for 1 to 4 players. /lanes shows the group leaderboard.', reply_markup: kb });
   }
 }
@@ -1031,7 +1034,7 @@ async function onUpdate(up) {
 let hooked = false;
 async function ensureWebhook() {
   if (hooked || !BOT || !PUBLIC_URL || !SECRET) return; hooked = true;
-  await tg('setWebhook', { url: PUBLIC_URL + '/tg/' + SECRET, allowed_updates: ['message', 'inline_query'], drop_pending_updates: true });
+  await tg('setWebhook', { url: PUBLIC_URL + '/tg/' + SECRET, allowed_updates: ['message', 'inline_query', 'callback_query'], drop_pending_updates: true });
   await tg('setMyCommands', { commands: [{ command: 'bowl', description: 'Open a bowling lane for this group' }, { command: 'lanes', description: 'Group leaderboard' }] });
 }
 
@@ -1117,6 +1120,15 @@ const INVITES = [
     link: room => APP_LINK ? APP_LINK + '?startapp=lanes_' + room : PUBLIC_URL + '/lanes/?g=' + room },
   // { id: 'putt', title: 'Putt: open a Degen Park course', ... link: room => APP_LINK + '?startapp=putt_' + room },
 ];
+// the plain "open the hub" card: flyer picture plus one Play button. Typing @bot play (or nothing) offers it.
+function hubInline() {
+  if (!PUBLIC_URL) return null;
+  const link = APP_LINK ? APP_LINK + '?startapp=hub' : PUBLIC_URL + '/';
+  return { type: 'photo', id: 'hub-' + Date.now().toString(36), title: 'Open Degen Park Games', description: 'Flyer with a Play button',
+    photo_url: PUBLIC_URL + '/invites/flyer-wide.jpg', thumbnail_url: PUBLIC_URL + '/invites/flyer-wide.jpg', photo_width: 1280, photo_height: 720,
+    caption: '\ud83c\udfa1 <b>Degen Park Games</b>\nBowling, Downhill and Go Kart with the park\'s own degens. Play chips only.',
+    parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Play Degen Park Games', url: link }]] } };
+}
 async function onInline(q) {
   const who = (q.from && (q.from.first_name || q.from.username)) || 'A degen';
   const host = { id: String(q.from && q.from.id), name: who };
@@ -1124,7 +1136,9 @@ async function onInline(q) {
   const rows = INVITES.filter(x => !want || x.id.startsWith(want.slice(0, 4)) || x.title.toLowerCase().includes(want));
   const results = [];
   const wantCard = /^(card|me|my)/.test(want);
-  for (const x of (wantCard ? [] : rows.length ? rows : INVITES)) {
+  const wantHub = /^(play|hub|game|open|park)/.test(want);
+  if (!want || wantHub) { const h = hubInline(); if (h) results.push(h); }
+  for (const x of (wantCard || wantHub ? [] : rows.length ? rows : INVITES)) {
     const room = newId();
     await store.putJSON('invites/' + room + '.json', { game: x.id, host, at: Date.now() });
     const kb = { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] };
@@ -1201,6 +1215,7 @@ function withProfile(uid, name, fn) {
     const first = !p.saved; fn(p); p.saved = true; p.at = Date.now();
     await store.putJSON(key, p);
     if (first) await store.putJSON('cards/' + p.cid + '.json', { uid });
+    await noteChip(p);
     return p;
   });
   profileLocks.set(key, next.catch(() => {}));
@@ -1258,6 +1273,63 @@ function tierOf(xp) {
   const t = TIERS[i], n = TIERS[i + 1];
   return { id: t.id, name: t.name, next: n ? { name: n.name, at: n.at } : null };
 }
+// your own 3D chip: its edge colour climbs with Park XP (standard casino colours). Nobody gets one
+// automatically: when a player's own degen opens, the park owner (CHIP_BOSS, or OPEN_NOW if that's unset)
+// gets a bot message with Give the chip / Not now, and /chips in the bot chat lists everyone still waiting.
+// Until it's given, the card says the chip is waiting, and the chip pictures stay off the web.
+const CHIP_LEVELS = [{ id: 'red', name: 'Red', at: 10 }, { id: 'green', name: 'Green', at: 25 }, { id: 'black', name: 'Black', at: 100 }, { id: 'purple', name: 'Purple', at: 500 }, { id: 'yellow', name: 'Yellow', at: 1000 }];
+const CHIP_BOSS = new Set(String(env.CHIP_BOSS || env.OPEN_NOW || '').split(',').map(x => x.trim()).filter(x => /^\d{3,15}$/.test(x)));
+let chipBook = null; // { ok: {uid: {slug, at}}, wait: {uid: {name, slug, at, held}} }, one file in the bucket
+async function chips() { if (!chipBook) { const b = await store.getJSON('chips/book.json'); chipBook = { ok: (b && b.ok) || {}, wait: (b && b.wait) || {} }; } return chipBook; }
+const saveChips = () => store.putJSON('chips/book.json', chipBook);
+const degenName = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+function chipOf(un, uid, book) {
+  if (!un.own || !un.open.includes(un.own)) return null;
+  if (!book || !book.ok[String(uid)]) return { slug: un.own, pending: true };
+  let i = 0; while (i + 1 < CHIP_LEVELS.length && un.xp >= CHIP_LEVELS[i + 1].at) i++;
+  const n = CHIP_LEVELS[i + 1];
+  return { slug: un.own, id: CHIP_LEVELS[i].id, name: CHIP_LEVELS[i].name, next: n ? { name: n.name, at: n.at } : null };
+}
+const chipButtons = uid => ({ inline_keyboard: [[{ text: 'Give the chip', callback_data: 'chip:y:' + uid }, { text: 'Not now', callback_data: 'chip:n:' + uid }]] });
+// a player just became due a chip: put them on the waiting list and ask the park owner once
+async function noteChip(p) {
+  try {
+    const un = unlocks(p); if (!un.own || !un.open.includes(un.own)) return;
+    const b = await chips(), uid = String(p.uid); if (b.ok[uid] || b.wait[uid]) return;
+    b.wait[uid] = { name: p.name || 'A player', slug: un.own, at: Date.now() }; await saveChips();
+    for (const boss of CHIP_BOSS) await tg('sendMessage', { chat_id: boss, parse_mode: 'HTML', reply_markup: chipButtons(uid),
+      text: '<b>Chip check</b>\n' + escH(b.wait[uid].name) + ' unlocked ' + escH(degenName(un.own)) + ' and is due their 3D chip. Give it to them?' });
+  } catch (e) { console.error('chip note', e.message); }
+}
+// the Give the chip / Not now buttons, pressed by the park owner
+async function onChipButton(q) {
+  const m = /^chip:([yn]):(\d{3,15})$/.exec(q.data || ''); if (!m) return false;
+  if (!CHIP_BOSS.has(String(q.from && q.from.id))) { await tg('answerCallbackQuery', { callback_query_id: q.id, text: 'Only the park owner can give chips.' }); return true; }
+  const b = await chips(), uid = m[2], w = b.wait[uid] || (b.ok[uid] && { name: b.ok[uid].name, slug: b.ok[uid].slug });
+  let text;
+  if (!w) text = 'That player isn\'t waiting on a chip any more.';
+  else if (m[1] === 'y') { b.ok[uid] = { name: w.name, slug: w.slug, at: Date.now() }; delete b.wait[uid]; await saveChips(); text = 'Chip given: ' + escH(w.name) + ' now has the ' + escH(degenName(w.slug)) + ' chip on their card.'; }
+  else { if (b.wait[uid]) { b.wait[uid].held = true; await saveChips(); } text = 'Held: ' + escH(w.name) + '\'s ' + escH(degenName(w.slug)) + ' chip waits. Type /chips when you want to give it.'; }
+  await tg('answerCallbackQuery', { callback_query_id: q.id });
+  if (q.message) await tg('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML' });
+  return true;
+}
+// /chips in the bot chat, park owner only: everyone waiting, one button each
+async function chipList(chatId, fromId) {
+  if (!CHIP_BOSS.has(String(fromId))) return false;
+  const b = await chips(), rows = Object.entries(b.wait).sort((x, y) => x[1].at - y[1].at).slice(0, 20);
+  if (!rows.length) { await tg('sendMessage', { chat_id: chatId, text: 'No chips waiting. You get a message here when someone unlocks their degen.' }); return true; }
+  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '<b>Chips waiting on you</b>\n' + rows.map(([, w], i) => (i + 1) + '. ' + escH(w.name) + ' \u00b7 ' + escH(degenName(w.slug))).join('\n'),
+    reply_markup: { inline_keyboard: rows.map(([uid, w], i) => [{ text: (i + 1) + '. Give ' + w.name.slice(0, 20) + ' the chip', callback_data: 'chip:y:' + uid }]) } });
+  return true;
+}
+// chip pictures: /chips/<degen>-<level>.webp, served only for degens whose player was given the chip
+async function chipFile(path) {
+  const m = /^\/chips\/([a-z0-9]+)-(red|green|black|purple|yellow)(-3d)?\.webp$/.exec(path); if (!m) return null;
+  const b = await chips(); if (!Object.values(b.ok).some(o => o.slug === m[1])) return new Response('Not found', { status: 404 });
+  const f = Bun.file('./chipart/' + m[1] + '-' + m[2] + (m[3] || '') + '.webp');
+  return (await f.exists()) ? new Response(f, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400' } }) : new Response('Not found', { status: 404 });
+}
 // used by the bowling lobby: can this player bowl as this degen?
 async function degenOpen(u, slug) {
   if (!u || !u.id) return STARTERS.includes(slug);
@@ -1269,8 +1341,8 @@ function unlocks(p) {
   const open = STARTERS.slice(); if (own && (xp >= OWN_XP || OPEN_NOW.has(String(p.uid))) && !open.includes(own)) open.push(own);
   return { own, xp, open };
 }
-function cardView(p, mine) {
-  const un = unlocks(p);
+function cardView(p, mine, book) {
+  const un = unlocks(p), chip = chipOf(un, p.uid, book);
   const degen = p.degen && un.open.includes(p.degen) ? p.degen : (un.own && un.open.includes(un.own) ? un.own : 'kyro');
   const perkId = topKey(p.lanes.perks), perk = perkId ? M.PERKS[perkId] : null;
   return { name: p.name, degen, title: TITLES.find(([t]) => t(p))[1],
@@ -1278,7 +1350,7 @@ function cardView(p, mine) {
     downhill: { runs: p.downhill.runs, best: p.downhill.best, dist: p.downhill.dist },
     kart: { races: p.kart.races, best: Object.keys(p.kart.best).map(t => ({ track: KART_TRACKS[t], ms: p.kart.best[t] })) },
     perk: perk ? { name: perk.name, up: perk.up, catch: perk.catch, times: p.lanes.perks[perkId] } : null,
-    card: p.cid, mine: !!mine, xp: un.xp, tier: tierOf(un.xp),
+    card: p.cid, mine: !!mine, xp: un.xp, tier: tierOf(un.xp), chip: chip && chip.pending && !mine ? null : chip,
     unlock: mine ? { open: un.open, own: un.own, ownAt: OWN_XP } : undefined };
 }
 async function cardsApi(req, path) {
@@ -1288,11 +1360,12 @@ async function cardsApi(req, path) {
     if (c) {
       const ref = await store.getJSON('cards/' + c + '.json'); const p = ref && await store.getJSON('players/' + ref.uid + '.json');
       if (!p) return json({ ok: false, why: 'none' }, 404);
-      const u = whoIs(req); return json({ ok: true, card: cardView(p, u && u.id === p.uid) });
+      const u = whoIs(req); return json({ ok: true, card: cardView(p, u && u.id === p.uid, await chips()) });
     }
     const u = whoIs(req); if (!u) return json({ ok: false, why: 'auth' }, 401);
     const p = (await store.getJSON('players/' + u.id + '.json')) || blankProfile(u.id, u.name);
-    p.name = u.name; return json({ ok: true, card: cardView(p, true), fresh: !p.saved });
+    p.name = u.name; await noteChip(p);
+    return json({ ok: true, card: cardView(p, true, await chips()), fresh: !p.saved });
   }
   if (path === '/api/card/degen' && req.method === 'POST') {
     const u = whoIs(req); if (!u) return json({ ok: false, why: 'auth' }, 401);
@@ -1301,7 +1374,7 @@ async function cardsApi(req, path) {
     const cur = (await store.getJSON('players/' + u.id + '.json')) || blankProfile(u.id, u.name);
     if (!unlocks(cur).open.includes(slug)) return json({ ok: false, why: 'locked' }, 403);
     const p = await withProfile(u.id, u.name, q => { q.degen = slug; });
-    return json({ ok: true, card: cardView(p, true) });
+    return json({ ok: true, card: cardView(p, true, await chips()) });
   }
   return err('Unknown', 404);
 }
@@ -1344,6 +1417,7 @@ Bun.serve({
       }
       if (path === '/api/games') return json({ games: GAMES });
       if (path.startsWith('/api/lanes/')) return await api(req, path);
+      if (path.startsWith('/chips/')) return (await chipFile(path)) || new Response('Not found', { status: 404 });
       if (path.startsWith('/api/downhill/') || path.startsWith('/api/kart/')) return await boardsApi(req, path);
       if (path === '/api/card' || path.startsWith('/api/card/')) return await cardsApi(req, path);
       let key = path.replace(/^\/+/, '');

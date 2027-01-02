@@ -81,6 +81,9 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 .pc .face{position:relative;height:220px;overflow:hidden;background:radial-gradient(ellipse 70% 60% at 50% 35%,rgba(255,79,163,.35),transparent 70%),linear-gradient(#1a1524,#0a0910)}
 .pc .face::after{content:"";position:absolute;left:0;right:0;bottom:0;height:26%;background:#1d1826;clip-path:polygon(0 40%,12% 20%,27% 34%,43% 14%,60% 30%,76% 12%,100% 32%,100% 100%,0 100%)}
 .pc .face img{position:absolute;left:50%;bottom:-4px;height:205px;transform:translateX(-50%) rotate(-3deg);filter:drop-shadow(5px 6px 0 rgba(0,0,0,.7));z-index:1}
+.pc .face img.chip{left:auto;right:10px;bottom:auto;top:12px;height:96px;width:96px;transform:rotate(8deg);filter:drop-shadow(3px 4px 0 rgba(0,0,0,.7));z-index:2;animation:chipspin 6s ease-in-out infinite}
+@keyframes chipspin{0%,80%,100%{transform:rotate(8deg) rotateY(0)}90%{transform:rotate(8deg) rotateY(180deg)}}
+@media(prefers-reduced-motion:reduce){.pc .face img.chip{animation:none}}
 .pc .who{padding:10px 14px 4px}
 .pc .who b{display:block;font:400 clamp(26px,8vw,34px)/1 "Bowlby One SC",Impact,sans-serif;overflow-wrap:anywhere}
 .pc .ttl{display:inline-block;margin-top:7px;font:700 13px "Space Grotesk";color:#0d0b10;background:var(--gold);padding:2px 8px;transform:rotate(-1.5deg);box-shadow:2px 2px 0 #000}
@@ -131,6 +134,26 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 .pc .tiers button[aria-pressed="true"]{background:var(--teal);color:#0d0b10}
 .pc .xp .bar.t i{background:var(--pink)}
 @media(prefers-reduced-motion:reduce){.pc.t-neon .stamp,.pc.t-foil .face::before{animation:none}}
+/* first-time walkthrough: one idea per step, big type, skip any time */
+.walk{position:fixed;inset:0;z-index:60;background:rgba(5,4,8,.9);display:grid;place-items:center;padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+.wk{width:min(360px,100%);background:var(--paper);box-shadow:7px 8px 0 rgba(0,0,0,.7);transform:rotate(-.8deg);padding:16px 16px 14px;text-align:center;position:relative}
+.wk .skip{position:absolute;right:8px;top:6px;border:0;background:none;color:var(--muted);font:600 14px "Space Grotesk";padding:8px;min-height:40px}
+.wk .num{font:400 13px "Bowlby One SC",Impact,sans-serif;color:var(--teal);letter-spacing:.06em;margin:4px 0 6px}
+.wk img{display:block;height:150px;margin:0 auto 6px;filter:drop-shadow(5px 6px 0 rgba(0,0,0,.6))}
+.wk .big{margin:0;font:400 clamp(24px,7.5vw,30px)/1.1 "Bowlby One SC",Impact,sans-serif;color:var(--ink)}
+.wk .small{margin:8px 0 0;font-size:16px;color:var(--muted)}
+.wk .small b{color:var(--gold)}
+.wk .dots{display:flex;justify-content:center;gap:7px;margin:14px 0 12px}
+.wk .dots i{width:9px;height:9px;background:#3a3246;transform:rotate(45deg)}
+.wk .dots i.on{background:var(--pink)}
+.wk .row{display:flex;gap:8px}
+.wk .row button{flex:1;min-height:52px;border:0;font:400 18px "Bowlby One SC",Impact,sans-serif;box-shadow:3px 3px 0 #000}
+.wk .next{background:var(--pink);color:#0d0b10}
+.wk .back{background:var(--paper2);color:var(--ink);flex:0 0 34%!important}
+.spot{outline:3px solid var(--teal)!important;outline-offset:4px;animation:spot 1.2s ease-in-out infinite;position:relative;z-index:61}
+@keyframes spot{50%{outline-color:var(--pink)}}
+.howto{border:0;background:none;color:var(--teal);font:600 14px "Space Grotesk";text-decoration:underline;padding:6px 0;min-height:40px}
+@media(prefers-reduced-motion:reduce){.spot{animation:none}.wk{transform:none}}
 </style>
 <script>window.DPG_API = '/api';</script>
 </head>
@@ -155,11 +178,13 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
 
   <section class="rules" aria-label="House rules">
     <p><b>House rules.</b> Every game here runs on play chips. No wallet, no deposits, no pot, no real money. Your chips and unlocks stay on this phone, one game at a time.</p>
+    <p><button type="button" class="howto" id="howto">How it works, in 6 taps</button></p>
     <p><b>Leaving a game:</b> tap the paper tab on the left edge twice, or Telegram's Back button once it's in Telegram.</p>
   </section>
   <div class="ov" id="cardov" role="dialog" aria-modal="true" aria-label="Player card" hidden>
     <div class="pc" id="pc"></div>
   </div>
+  <div class="walk" id="walk" role="dialog" aria-modal="true" aria-labelledby="wkbig" hidden><div class="wk" id="wk"></div></div>
   <p class="fine" id="where">Preview build. Group play and online boards switch on when the bot is online.</p>
 </main>
 
@@ -238,15 +263,21 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   function tierOf(xp) { let i = 0; while (i + 1 < TIERS.length && xp >= TIERS[i + 1].at) i++; const n = TIERS[i + 1]; return { id: TIERS[i].id, name: TIERS[i].name, next: n ? { name: n.name, at: n.at } : null }; }
   let previewTier = null; // sample card only: try the Neon and Foil looks
   const tierFor = c => c.sample && previewTier ? tierOf(TIERS.find(t => t.id === previewTier).at) : (c.tier || tierOf(c.xp || 0));
+  // sample card, Try the look: show the chip you'd have at that tier (Dicey stands in for "your" degen)
+  function sampleChip(t) { if (API) return null; const lv = t === 'foil' ? 2 : t === 'neon' ? 1 : -1; return lv < 0 ? null : { slug: 'dicey', id: CHIPS[lv].id, name: CHIPS[lv].name, next: CHIPS[lv + 1] }; }
   const isOpen = (c, s) => !c.unlock || c.unlock.open.indexOf(s) >= 0;
+  const CHIPS = [{ id: 'red', name: 'Red', at: 10 }, { id: 'green', name: 'Green', at: 25 }, { id: 'black', name: 'Black', at: 100 }, { id: 'purple', name: 'Purple', at: 500 }, { id: 'yellow', name: 'Yellow', at: 1000 }];
+  const chipSrc = ch => 'chips/' + ch.slug + '-' + ch.id + '.webp';
   function xpLine(c) {
     const u = c.unlock, own = u.own, got = own && u.open.indexOf(own) >= 0, pct = own ? Math.min(100, Math.round(c.xp / u.ownAt * 100)) : 100;
     const msg = !own ? 'Kyro and Nasty are open to everyone. Your own degen isn\'t in the park records yet.'
       : got ? 'You unlocked ' + (NAME[own] || own) + '.' : 'Play to unlock ' + (NAME[own] || own) + ': ' + num(Math.max(0, u.ownAt - c.xp)) + ' more Park XP.';
     const t = tierOf(c.xp || 0), nx = t.next, prev = TIERS.find(x => x.id === t.id).at;
+    const ch = c.chip, cmsg = ch && ch.pending ? 'Your 3D ' + (NAME[ch.slug] || ch.slug) + ' chip is waiting on the park owner\'s OK. It shows up here once it\'s given.' : ch ? 'Your chip: ' + ch.name + (ch.next ? '. ' + ch.next.name + ' chip at ' + num(ch.next.at) + ' Park XP.' : '. That\'s the top chip.') : own && !got ? 'Unlock ' + (NAME[own] || own) + ' to get your own 3D chip.' : '';
     const tmsg = nx ? 'Card: ' + t.name + '. ' + nx.name + ' card at ' + nx.at + ' Park XP, ' + num(nx.at - c.xp) + ' to go.' : 'Card: Foil. That\'s the top tier.';
     const tpct = nx ? Math.min(100, Math.round((c.xp - prev) / (nx.at - prev) * 100)) : 100;
     return `<div class="xp"><p><b>Park XP ${num(c.xp)}</b> · ${esc(msg)}</p>${own && !got ? `<div class="bar" role="progressbar" aria-label="Own degen unlock" aria-valuemin="0" aria-valuemax="${u.ownAt}" aria-valuenow="${c.xp}"><i style="width:${pct}%"></i></div>` : ''}
+      ${cmsg ? `<p style="margin-top:8px">${esc(cmsg)}</p>` : ''}
       <p style="margin-top:8px">${esc(tmsg)}</p>${nx ? `<div class="bar t" role="progressbar" aria-label="Next card tier" aria-valuemin="${prev}" aria-valuemax="${nx.at}" aria-valuenow="${c.xp}"><i style="width:${tpct}%"></i></div>` : ''}
       <p class="how">1 XP per finished game, run or race. A bowling win adds 2.</p></div>`;
   }
@@ -254,7 +285,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
     const c = card, k = (c.kart.best || []).slice().sort((a, b) => a.ms - b.ms)[0], tier = tierFor(c);
     pc.className = 'pc t-' + tier.id;
     pc.innerHTML = `<span class="stamp">${esc(tier.name.toUpperCase())}</span><div class="band">DEGEN PARK <small>${c.sample ? 'SAMPLE CARD' : 'PLAYER CARD' + (c.card ? ' · No. ' + esc(c.card) : '')}</small></div>
-      <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}"></div>
+      <div class="face"><img src="${art(c.degen)}" alt="${esc(NAME[c.degen] || c.degen)}">${c.chip && !c.chip.pending ? `<img class="chip" src="${chipSrc(c.chip)}" alt="${esc(c.chip.name)} ${esc(NAME[c.chip.slug] || c.chip.slug)} chip">` : ''}</div>
       <div class="who"><b>${esc(c.name)}</b><span class="ttl">${esc(c.title)}</span><span class="as">Plays as ${esc(NAME[c.degen] || c.degen)}</span></div>
       <div class="stats">
         <div class="st" style="--c:var(--pink)"><h3>Degen Park Lanes</h3><p><span><b>${num(c.lanes.wins)}</b> wins</span><span>best <b>${num(c.lanes.best)}</b></span><span><b>${num(c.lanes.strikes)}</b> strikes</span><span>${num(c.lanes.games)} games</span></p></div>
@@ -289,7 +320,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   function closeCard() { ov.hidden = true; document.body.style.overflow = ''; picking = false; lastFocus && lastFocus.focus && lastFocus.focus(); }
   pc.addEventListener('click', async e => {
     const a = e.target.closest('[data-a]'), s = e.target.closest('[data-s]'), tb = e.target.closest('[data-t]');
-    if (tb && card && card.sample) { previewTier = tb.dataset.t; renderCard('Sample only: real cards change tier as you earn Park XP.'); return; }
+    if (tb && card && card.sample) { previewTier = tb.dataset.t; card.chip = sampleChip(previewTier); renderCard('Sample only: real cards change tier as you earn Park XP.'); return; }
     if (a && a.dataset.a === 'close') return closeCard();
     if (a && a.dataset.a === 'pick') { picking = !picking; renderCard(); return; }
     if (a && a.dataset.a === 'share') { try { tg.switchInlineQuery('card', ['users', 'groups', 'channels']); } catch (err) { renderCard('Type the bot\'s name and "card" in any chat to post it.'); } return; }
@@ -304,6 +335,52 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offse
   ov.addEventListener('click', e => { if (e.target === ov) closeCard(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !ov.hidden) closeCard(); });
   document.getElementById('mycard').addEventListener('click', () => { haptic(); openCard(''); });
+  // ---- first-time walkthrough: six tiny steps, one idea each, skippable, remembered on this phone
+  const BOT = 'gaygheygay';
+  const WALK = [
+    { img: 'kyro', big: 'Pick a game.', small: 'Bowling, Downhill or Go Kart. <b>Tap a ticket.</b>', spot: 'list' },
+    { img: 'nasty', big: 'Start as Kyro or Nasty.', small: 'Everyone gets these two. <b>The rest are locked.</b>' },
+    { img: 'own', big: 'Your own degen unlocks at 10 Park XP.', small: 'If you\'re in the park\'s cast, <b>you play as you.</b>' },
+    { img: 'bender', big: 'Finish games. Earn Park XP.', small: '<b>1 XP</b> per game, run or race. A bowling win adds <b>2</b>.' },
+    { img: 'sunny', big: 'Bring your people.', small: 'In any chat, type <b>@' + BOT + ' bowl</b> and send the clip.' },
+    { img: 'dicey', big: 'Check My card.', small: 'Your degen, your level, your bests. <b>Play chips only.</b>', spot: 'mycard' },
+  ];
+  const walk = document.getElementById('walk'), wk = document.getElementById('wk');
+  let wStep = 0, wFocus = null;
+  function spotOff() { document.querySelectorAll('.spot').forEach(e => e.classList.remove('spot')); }
+  function renderWalk() {
+    const st = WALK[wStep], last = wStep === WALK.length - 1;
+    const own = card && card.unlock && card.unlock.own || (SAMPLE.unlock && SAMPLE.unlock.own) || 'dicey';
+    const slug = st.img === 'own' ? own : st.img;
+    wk.innerHTML = `<button type="button" class="skip" data-w="skip">Skip</button>
+      <p class="num">Step ${wStep + 1} of ${WALK.length}</p>
+      <img src="${art(slug)}" alt="">
+      <p class="big" id="wkbig">${esc(st.big)}</p><p class="small">${st.small}</p>
+      <div class="dots" aria-hidden="true">${WALK.map((x, i) => `<i class="${i === wStep ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="row">${wStep ? '<button type="button" class="back" data-w="back">Back</button>' : ''}<button type="button" class="next" data-w="next">${last ? 'Let\'s play' : 'Next'}</button></div>`;
+    spotOff(); if (st.spot) { const el = document.getElementById(st.spot); if (el) { el.classList.add('spot'); } }
+    const n = wk.querySelector('.next'); n && n.focus();
+  }
+  function openWalk() { wFocus = document.activeElement; wStep = 0; walk.hidden = false; document.body.style.overflow = 'hidden'; renderWalk(); }
+  function closeWalk() { walk.hidden = true; document.body.style.overflow = ''; spotOff(); try { localStorage.setItem('dpg_walk', '1'); } catch (e) {} wFocus && wFocus.focus && wFocus.focus(); }
+  wk.addEventListener('click', e => {
+    const b = e.target.closest('[data-w]'); if (!b) return; haptic();
+    if (b.dataset.w === 'skip') return closeWalk();
+    if (b.dataset.w === 'back') { wStep = Math.max(0, wStep - 1); return renderWalk(); }
+    if (wStep >= WALK.length - 1) return closeWalk();
+    wStep++; renderWalk();
+  });
+  document.addEventListener('keydown', e => {
+    if (walk.hidden) return;
+    if (e.key === 'Escape') closeWalk();
+    else if (e.key === 'ArrowRight') { if (wStep < WALK.length - 1) { wStep++; renderWalk(); } }
+    else if (e.key === 'ArrowLeft') { if (wStep) { wStep--; renderWalk(); } }
+  });
+  document.getElementById('howto').addEventListener('click', () => { haptic(); openWalk(); });
+  let walked = false; try { walked = localStorage.getItem('dpg_walk') === '1'; } catch (e) {}
+  const arrivedFor = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param && tg.initDataUnsafe.start_param !== 'hub';
+  if (!walked && !arrivedFor && !new URLSearchParams(location.search).get('card')) setTimeout(openWalk, 350);
+
   const qCard = new URLSearchParams(location.search).get('card');
   if (qCard) openCard(qCard);
 

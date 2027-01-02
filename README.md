@@ -17,3 +17,10 @@ Telegram Mini App game hub: one menu that opens Degen Park Lanes (bowling, 1 to 
 - Downhill: `POST /api/downhill/score`, `GET /api/downhill/top?board=all` (or `daily-YYYY-MM-DD`).
 - Go Kart: `POST /api/kart/time`, `GET /api/kart/top?board=race-<track>` (also `lap-<track>`, `daily-<date>`).
 - One best entry per Telegram player per board, top 50 kept. Scores are checked for range only, so a determined cheater could post a fake score.
+
+## 3D chips wait for the park owner
+Nobody gets their 3D chip automatically. When a player's own degen opens, the bot messages the park owner
+(Telegram ids in `CHIP_BOSS`, or `OPEN_NOW` when that's unset) with **Give the chip** / **Not now**.
+`/chips` in a private chat with the bot lists everyone still waiting, one button each. Until a chip is given,
+the player's card says it's waiting, and that degen's chip pictures (in `chipart/`, not `public/`) aren't served.
+The list lives in the bucket at `chips/book.json`.
