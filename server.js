@@ -963,7 +963,7 @@ async function api(req, path) {
     const n = createGame(null, u, ''); n.seats.push({ uid: u.id, name: u.name, slug: null, charName: null }); bump(n); await save(n);
     return json(view(n, u, -1));
   }
-  const g = await getGame(String(body.g || url.searchParams.get('g') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
+  const g = await getOrInvite(String(body.g || url.searchParams.get('g') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8));
   if (!g) return err('No such game. Start one with /bowl in your group.', 404);
   checkAfk(g);
   if (path === '/api/lanes/state') return json(view(g, u, +url.searchParams.get('since') || 0));
@@ -1008,6 +1008,7 @@ async function api(req, path) {
 }
 
 async function onUpdate(up) {
+  if (up.inline_query) return onInline(up.inline_query);
   const msg = up.message; if (!msg || !msg.text) return;
   const cmd = msg.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
   const chat = msg.chat, user = { id: String(msg.from.id), name: msg.from.first_name || msg.from.username || 'Bowler' };
@@ -1028,7 +1029,7 @@ async function onUpdate(up) {
 let hooked = false;
 async function ensureWebhook() {
   if (hooked || !BOT || !PUBLIC_URL || !SECRET) return; hooked = true;
-  await tg('setWebhook', { url: PUBLIC_URL + '/tg/' + SECRET, allowed_updates: ['message'], drop_pending_updates: true });
+  await tg('setWebhook', { url: PUBLIC_URL + '/tg/' + SECRET, allowed_updates: ['message', 'inline_query'], drop_pending_updates: true });
   await tg('setMyCommands', { commands: [{ command: 'bowl', description: 'Open a bowling lane for this group' }, { command: 'lanes', description: 'Group leaderboard' }] });
 }
 
@@ -1095,6 +1096,53 @@ async function boardsApi(req, path) {
     }));
   }
   return err('Unknown', 404);
+}
+
+// ---- Degen Park Games: inline invite cards ------------------------------------------
+// Someone types @bot in any chat and picks a card. The card's button is a t.me Mini App link
+// (APP_LINK?startapp=lanes_ROOM): a web_app button won't open in a group, this kind does.
+// The room is only a small marker until the first person opens it; then the lane is made,
+// with the person who sent the card as its host. Needs inline mode on (/setinline in BotFather).
+const INVITE_DAYS = 7;
+// one row per game that can be invited to. Putt-putt goes here once it's built and hosted.
+const INVITES = [
+  { id: 'lanes', title: 'Bowl: open a Degen Park lane', desc: '1 to 4 bowlers. Everyone who taps Join lands on the same lane.',
+    thumb: '/lanes/assets/thumbs/bender.jpg', button: 'Join the lane',
+    text: (who, room) => '\ud83c\udfb3 <b>Degen Park Lanes</b>\n' + escH(who) + ' opened lane ' + room + '. Up to 4 bowlers. Tap Join, pick your degen, and ' + escH(who) + ' starts it.',
+    link: room => APP_LINK ? APP_LINK + '?startapp=lanes_' + room : PUBLIC_URL + '/lanes/?g=' + room },
+  // { id: 'putt', title: 'Putt: open a Degen Park course', ... link: room => APP_LINK + '?startapp=putt_' + room },
+];
+async function onInline(q) {
+  const who = (q.from && (q.from.first_name || q.from.username)) || 'A degen';
+  const host = { id: String(q.from && q.from.id), name: who };
+  const want = String(q.query || '').toLowerCase().trim();
+  const rows = INVITES.filter(x => !want || x.id.startsWith(want.slice(0, 4)) || x.title.toLowerCase().includes(want));
+  const results = [];
+  for (const x of (rows.length ? rows : INVITES)) {
+    const room = newId();
+    await store.putJSON('invites/' + room + '.json', { game: x.id, host, at: Date.now() });
+    results.push({ type: 'article', id: x.id + '-' + room, title: x.title, description: x.desc,
+      thumbnail_url: PUBLIC_URL ? PUBLIC_URL + x.thumb : undefined,
+      input_message_content: { message_text: x.text(who, room), parse_mode: 'HTML' },
+      reply_markup: { inline_keyboard: [[{ text: x.button, url: x.link(room) }]] } });
+  }
+  await tg('answerInlineQuery', { inline_query_id: q.id, results, cache_time: 0, is_personal: true });
+}
+const inviteLocks = new Map();
+async function getOrInvite(id) {
+  const g = await getGame(id);
+  if (g || !id) return g;
+  if (inviteLocks.has(id)) return inviteLocks.get(id);
+  const p = (async () => {
+    const inv = await store.getJSON('invites/' + id + '.json');
+    if (!inv || inv.game !== 'lanes' || Date.now() - inv.at > INVITE_DAYS * 86400000) return null;
+    const again = await getGame(id); if (again) return again;
+    const n = createGame(null, inv.host, ''); games.delete(n.id); n.id = id; games.set(id, n);
+    await save(n);
+    return n;
+  })();
+  inviteLocks.set(id, p);
+  try { return await p; } finally { inviteLocks.delete(id); }
 }
 
 Bun.serve({
