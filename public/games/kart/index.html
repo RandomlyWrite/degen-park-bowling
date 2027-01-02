@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Degen Park Go Kart</title>
+<meta name="claude:search" content="An original go-kart racing game drawn in cut construction paper with neon nights, starring the Degen Park degens. Behind-the-kart racing on four tracks (Vegas Strip Loop, Rug Pull Ravine, Graveyard Shift, Degen Park Pier), hop and drift for turbo boosts, grab chips for speed, roll paper dice for items like rugs, red candles, margin calls and whale splashes. Degen Cup grand prix with points, quick race, time trial, a chip stack battle arena and a daily challenge. Chips buy drivers, karts, paint, exhaust and upgrades in the garage. Play chips only.">
+<meta name="theme-color" content="#0b0a10">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One+SC&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f4f1ea;--muted:#bdb6c8;--paper:#16131c;--paper2:#221d2b;--pink:#ff4fa3;--teal:#5ff3e0;--gold:#ffd23f;--red:#e23b3b;--green:#39ff88}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#0b0a10;color:var(--ink);font:16px/1.45 "Space Grotesk",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+button{font:inherit;color:#0d0b10;background:var(--ink);border:0;border-radius:2px;padding:10px 14px;min-height:44px;cursor:pointer;box-shadow:3px 4px 0 rgba(0,0,0,.55);transform:rotate(-.6deg);transition:transform .08s}
+button:nth-child(2n){transform:rotate(.5deg)}
+button:active{transform:translate(2px,3px) rotate(0);box-shadow:1px 1px 0 rgba(0,0,0,.6)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+button:disabled{opacity:.55;cursor:default}
+button small{display:block;font-size:13px;font-weight:400;opacity:.8}
+.screen{position:fixed;inset:0;overflow-y:auto;padding:max(14px,env(safe-area-inset-top)) 14px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:12px;touch-action:pan-y}
+.screen>*{width:min(560px,100%)}
+#menu{justify-content:flex-start}
+.screen:not(#menu):not(#over){background:rgba(11,10,16,.88)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.icon{background:var(--paper2);color:var(--ink);font-size:14px;padding:8px 12px}
+.chips{font-family:"Bowlby One SC",Impact,sans-serif;color:var(--gold);font-size:20px;text-shadow:0 0 12px rgba(255,210,63,.5);background:#0d0b10;padding:4px 12px;transform:rotate(1deg);box-shadow:3px 3px 0 rgba(0,0,0,.5)}
+h1.title{margin:8px 0 4px;text-align:center;line-height:1.35;font:400 clamp(28px,8.5vw,50px)/1.3 "Bowlby One SC",Impact,sans-serif}
+.cut{display:inline-block;padding:0 .08em;margin:0 .02em;box-shadow:3px 4px 0 rgba(0,0,0,.6)}
+.sp{display:inline-block;width:.35em}
+h2{font:400 32px/1.1 "Bowlby One SC",Impact,sans-serif;margin:6px 0 0;text-shadow:3px 3px 0 #000}
+h3{font:400 18px/1.2 "Bowlby One SC",Impact,sans-serif;margin:0 0 6px;color:var(--teal)}
+.card{background:var(--paper);padding:14px 16px;box-shadow:5px 6px 0 rgba(0,0,0,.55);transform:rotate(-.4deg);position:relative}
+.card::after,.item::after,button::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.18;mix-blend-mode:overlay;pointer-events:none}
+button{position:relative}
+.rider{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:12px;align-items:center}
+.rider img{width:76px;height:96px;object-fit:contain;filter:drop-shadow(3px 4px 0 rgba(0,0,0,.6))}
+.rider b{font:400 22px/1.1 "Bowlby One SC",Impact,sans-serif;display:block}
+.rider span{font-size:14px;color:var(--muted);display:block;margin:2px 0 8px}
+.small{font-size:14px;padding:8px 10px;background:var(--paper2);color:var(--ink)}
+.seg{display:flex;gap:6px}.seg button{padding:6px 12px;min-height:40px;font-size:15px;background:var(--paper2);color:var(--ink)}
+.seg button.on{background:var(--teal);color:#0d0b10}
+.big{font:400 26px/1 "Bowlby One SC",Impact,sans-serif;padding:16px}
+.go{background:var(--pink);color:#0d0b10;box-shadow:4px 5px 0 rgba(0,0,0,.6),0 0 26px rgba(255,79,163,.45)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>button{flex:1 1 140px}
+.dares p{margin:4px 0;display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.dares i,.over i{font-style:normal;color:var(--gold);font-weight:700}
+.best{text-align:center;color:var(--muted);font-size:14px;margin:0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{background:var(--paper2);color:var(--ink);font-size:15px;padding:8px 12px;flex:1 1 auto}
+.tabs button.on{background:var(--gold);color:#0d0b10}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.item{background:var(--paper);padding:12px;display:flex;flex-direction:column;gap:6px;align-items:flex-start;box-shadow:4px 5px 0 rgba(0,0,0,.5);position:relative}
+.item:nth-child(3n){transform:rotate(.6deg)}.item:nth-child(3n+1){transform:rotate(-.5deg)}
+.item.on{outline:2px solid var(--teal)}.item.done{outline:2px solid var(--green)}
+.item.wide{grid-column:1/-1}
+.item img{width:100%;height:110px;object-fit:contain;filter:drop-shadow(3px 4px 0 rgba(0,0,0,.6))}
+.item b{font:400 17px/1.2 "Bowlby One SC",Impact,sans-serif}
+.item b em{font:700 12px "Space Grotesk";color:#0d0b10;background:var(--green);padding:2px 6px;vertical-align:middle}
+.item span{font-size:14px;color:var(--muted)}
+.item button{margin-top:auto;font-size:15px;width:100%}
+.swatch{display:block;width:100%;height:30px;border-radius:2px}
+.pips{display:flex;gap:4px}.pips i{width:22px;height:8px;background:#3a3344}.pips i.on{background:var(--gold);box-shadow:0 0 8px var(--gold)}
+.pair{display:flex;gap:8px;width:100%}.pair button{flex:1}
+.note{font-size:13px;color:var(--muted);text-align:center}
+.lede{color:var(--muted);margin:0}
+.how{margin:0;padding-left:22px;display:grid;gap:8px}.how b{color:var(--gold)}
+table{width:100%;border-collapse:collapse;background:var(--paper);box-shadow:4px 5px 0 rgba(0,0,0,.5)}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #2b2535;font-size:15px}
+th{color:var(--muted);font-weight:500;font-size:13px}
+td.who{display:flex;align-items:center;gap:8px}.who img{width:26px;height:32px;object-fit:contain}
+.name{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted)}
+.name input{font:16px "Space Grotesk";padding:10px;background:var(--paper2);color:var(--ink);border:0;border-bottom:2px solid var(--teal);user-select:text}
+#over{justify-content:center}
+.over{display:flex;flex-direction:column;gap:8px;text-align:center}
+.over .line{font:400 22px/1.2 "Bowlby One SC",Impact,sans-serif;color:var(--pink);margin:0}
+.big3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.big3 b{font:400 clamp(22px,7vw,34px)/1 "Bowlby One SC",Impact,sans-serif;display:block;font-variant-numeric:tabular-nums}
+.big3 span{font-size:13px;color:var(--muted)}
+.badge{background:var(--gold);color:#0d0b10;font-weight:700;padding:6px 10px;margin:0 auto;transform:rotate(-1.5deg);box-shadow:3px 3px 0 #000}
+.tricks{font-size:14px;color:var(--muted);margin:0}
+.over p{margin:0}.over .row{justify-content:center}
+.shake{animation:sh .3s}@keyframes sh{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+
+.title .cut{font-size:clamp(26px,8vw,48px)}
+.menu-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.menu-grid button{min-height:64px;font:400 18px/1.1 "Bowlby One SC",Impact,sans-serif;text-align:left;padding:12px}
+.menu-grid button small{font:400 13px/1.25 "Space Grotesk",sans-serif;margin-top:4px}
+.menu-grid .wide{grid-column:1/-1}
+.daily{background:linear-gradient(90deg,#221d2b,#2a0f2a)!important;color:var(--ink)!important}
+.trophies{display:flex;gap:10px;justify-content:center;font-size:14px;color:var(--muted)}
+.trophies b{font-weight:700}.gold{color:var(--gold)}.silver{color:#d8d8e8}.bronze{color:#e0965a}
+.picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
+.pick{background:var(--paper);padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:3px 4px 0 rgba(0,0,0,.5);color:var(--ink);min-height:0;transform:none!important}
+.pick img{width:60px;height:72px;object-fit:contain;filter:drop-shadow(2px 3px 0 rgba(0,0,0,.6))}
+.pick b{font:400 13px/1.1 "Bowlby One SC",Impact,sans-serif}.pick span{font-size:11px;color:var(--muted)}
+.pick.on{outline:3px solid var(--pink);background:#2a1424}.pick.locked{opacity:.45}
+.pick canvas{width:76px;height:56px}
+.tracks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tcard{background:var(--paper);color:var(--ink);text-align:left;padding:10px;transform:none!important}
+.tcard canvas{width:100%;aspect-ratio:1;background:#0d0b10;display:block;margin-bottom:6px}
+.tcard b{font:400 15px/1.1 "Bowlby One SC",Impact,sans-serif;display:block}.tcard span{font-size:12px;color:var(--muted)}
+.tcard.on{outline:3px solid var(--pink)}
+.standings td:first-child{width:36px;font-weight:700}
+.standings tr.me td{color:var(--pink);font-weight:700}
+.place1{color:var(--gold)}.stats-line{font-size:13px;color:var(--muted)}
+/* HUD */
+#hud{position:fixed;inset:0;pointer-events:none;padding:max(10px,env(safe-area-inset-top)) 10px 10px}
+#hud .tl{position:absolute;left:10px;top:max(10px,env(safe-area-inset-top));display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.stat{background:#0d0b10;padding:3px 12px;box-shadow:3px 4px 0 rgba(0,0,0,.5);transform:rotate(-1deg)}
+.stat b{font:400 24px/1.1 "Bowlby One SC",Impact,sans-serif;font-variant-numeric:tabular-nums;display:block}
+.stat span{font-size:13px;color:var(--muted)}
+#hplace{font:400 clamp(38px,11vw,64px)/1 "Bowlby One SC",Impact,sans-serif;color:var(--ink);text-shadow:4px 4px 0 #000,0 0 18px rgba(255,79,163,.6);transform:rotate(-3deg)}
+#hplace sup{font-size:.45em;vertical-align:top;margin-left:2px}
+#hcoins{display:flex;align-items:center;gap:6px}#hcoins i{width:16px;height:16px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px #e23b3b inset,2px 2px 0 #000;display:inline-block}
+#hitem{position:absolute;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%) rotate(1deg);width:76px;height:76px;background:#0d0b10;box-shadow:4px 5px 0 rgba(0,0,0,.6),inset 0 0 0 3px var(--gold);display:flex;align-items:center;justify-content:center}
+#hitem img{width:60px;height:60px}#hitem em{position:absolute;right:4px;bottom:2px;font:400 16px "Bowlby One SC";color:var(--gold);font-style:normal}
+#hitem.rolling{box-shadow:4px 5px 0 rgba(0,0,0,.6),inset 0 0 0 3px var(--pink)}
+#hstacks{display:flex;gap:4px}#hstacks i{width:14px;height:22px;background:repeating-linear-gradient(0deg,#e23b3b 0 4px,#f4f1ea 4px 7px);box-shadow:2px 2px 0 #000}
+#pausebtn{position:absolute;right:10px;bottom:auto;top:max(10px,env(safe-area-inset-top));pointer-events:auto;background:var(--paper2);color:var(--ink);font-size:13px;padding:6px 10px;min-height:36px}
+#count{position:absolute;left:0;right:0;top:30%;text-align:center;font:400 clamp(60px,20vw,140px)/1 "Bowlby One SC",Impact;color:var(--gold);text-shadow:6px 6px 0 #000,0 0 30px rgba(255,210,63,.6)}
+#toast{position:absolute;left:0;right:0;top:22%;text-align:center;font:400 clamp(22px,6vw,34px)/1.1 "Bowlby One SC",Impact;color:var(--ink);text-shadow:3px 3px 0 #000,0 0 18px rgba(255,79,163,.7);opacity:0}
+#toast small{display:block;font:700 16px "Space Grotesk";color:var(--teal)}
+#toast.pop{animation:pop 1.4s ease-out forwards}
+@keyframes pop{0%{opacity:0;transform:scale(.6) rotate(-4deg)}12%{opacity:1;transform:scale(1.08) rotate(-2deg)}22%{transform:scale(1) rotate(-1deg)}80%{opacity:1}100%{opacity:0;transform:translateY(-14px) rotate(-1deg)}}
+#keys{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:13px;color:var(--muted);text-shadow:1px 1px 0 #000}
+/* touch pads */
+#pads{position:fixed;left:0;right:0;bottom:0;height:46%;pointer-events:none;touch-action:none}
+.pad{position:absolute;pointer-events:auto;touch-action:none;background:rgba(13,11,16,.55);color:var(--ink);border:2px solid rgba(244,241,234,.25);display:flex;align-items:center;justify-content:center;font:400 18px "Bowlby One SC",Impact;-webkit-user-select:none;user-select:none;box-shadow:3px 4px 0 rgba(0,0,0,.5)}
+.pad.down{background:rgba(255,79,163,.6);border-color:var(--pink)}
+#padL{left:max(10px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:min(24vw,110px);height:min(24vw,110px);border-radius:50% 10% 10% 50%}
+#padR{left:calc(max(10px,env(safe-area-inset-left)) + min(24vw,110px) + 10px);bottom:max(18px,env(safe-area-inset-bottom));width:min(24vw,110px);height:min(24vw,110px);border-radius:10% 50% 50% 10%}
+#padHop{right:max(10px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));width:min(27vw,124px);height:min(27vw,124px);border-radius:50%;background:rgba(95,243,224,.25)}
+#padItem{right:calc(max(10px,env(safe-area-inset-right)) + min(27vw,124px) + 8px);bottom:calc(max(18px,env(safe-area-inset-bottom)) + 40px);width:min(19vw,86px);height:min(19vw,86px);border-radius:50%;background:rgba(255,210,63,.25);font-size:14px}
+#padItem.empty{opacity:.35}
+#padBrake{right:calc(max(10px,env(safe-area-inset-right)) + 30px);bottom:calc(max(18px,env(safe-area-inset-bottom)) + min(27vw,124px) + 12px);width:64px;height:40px;border-radius:6px;font-size:12px}
+#loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0a10;z-index:9}
+#err{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;background:#e23b3b;color:#fff;font:14px/1.3 'Space Grotesk',sans-serif;padding:8px 10px;user-select:text}
+#loading .lb{width:min(320px,80vw);height:14px;background:#221d2b}#loadbar{height:100%;width:0;background:var(--pink);box-shadow:0 0 14px var(--pink)}
+@media (prefers-reduced-motion:reduce){#toast.pop{animation:fade 1.4s forwards}@keyframes fade{0%,80%{opacity:1}100%{opacity:0}}button,.item,.cut{transform:none!important}}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv" aria-label="Degen Park Go Kart race view"></canvas></div>
+<div id="hud" hidden>
+  <div class="tl">
+    <div id="hplace">8<sup>th</sup></div>
+    <div class="stat"><b id="hlap">LAP 1/3</b><span id="htime">0:00.00</span></div>
+    <div class="stat" id="hcoins"><i></i><b id="hcoinn">0</b><span>/10</span></div>
+    <div id="hstacks" hidden></div>
+  </div>
+  <div id="hitem" aria-label="Item"></div>
+  <button id="pausebtn" aria-label="Pause">Pause</button>
+  <div id="count" aria-live="assertive"></div>
+  <div id="toast" aria-live="polite"></div>
+  <div id="keys" hidden>Steer: arrows or A D &nbsp;·&nbsp; Hop and drift: Space or Shift &nbsp;·&nbsp; Item: X or E &nbsp;·&nbsp; Brake: down or S &nbsp;·&nbsp; Pause: P</div>
+</div>
+<div id="pads" hidden>
+  <div class="pad" id="padL" data-k="left" aria-label="Steer left">&#9664;</div>
+  <div class="pad" id="padR" data-k="right" aria-label="Steer right">&#9654;</div>
+  <div class="pad" id="padBrake" data-k="brake" aria-label="Brake">BRAKE</div>
+  <div class="pad" id="padItem" data-k="use" aria-label="Use item">ITEM</div>
+  <div class="pad" id="padHop" data-k="drift" aria-label="Hop and drift">HOP</div>
+</div>
+<section id="menu" class="screen" hidden></section>
+<section id="pick" class="screen" hidden></section>
+<section id="shop" class="screen" hidden></section>
+<section id="records" class="screen" hidden></section>
+<section id="howto" class="screen" hidden></section>
+<section id="results" class="screen" hidden></section>
+<section id="pause" class="screen" hidden><div class="card over"><p class="line">Paused</p><p>The track will wait. The rent won't.</p><div class="row"><button class="big go" id="resume">Keep racing</button></div><div class="row"><button id="restart">Restart race</button><button id="quit">Quit to menu</button></div></div></section>
+<div id="err" hidden></div>
+<div id="loading"><h1 class="title" style="font:400 32px 'Bowlby One SC',Impact,sans-serif;text-align:center;margin:0">Degen Park Go Kart</h1><div class="lb"><div id="loadbar"></div></div><p id="loadtext" class="lede">Cutting out degens</p></div>
+<script>
+// paper grain for the cards, made once and shared through a CSS variable
+{
+  const c = document.createElement('canvas'); c.width = c.height = 120;
+  const g = c.getContext('2d'), d = g.createImageData(120, 120);
+  for (let i = 0; i < d.data.length; i += 4) { const v = 128 + (Math.random() - .5) * 120; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  document.documentElement.style.setProperty('--grain', 'url(' + c.toDataURL() + ')');
+}
+</script>
+<script src="src/config.js"></script>
+<script src="src/online.js"></script>
+<script src="src/data.js"></script>
+<script src="src/tracks.js"></script>
+<script src="src/sim.js"></script>
+<script src="src/store.js"></script>
+<script src="src/paint.js"></script>
+<script src="src/render.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/game.js"></script>
+<script src="../../back.js"></script>
+</body>
+</html>

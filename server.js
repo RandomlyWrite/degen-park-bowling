@@ -1020,8 +1020,8 @@ async function onUpdate(up) {
       .map((e, i) => (i + 1) + '. ' + escH(e.name) + ' \u2014 ' + e.wins + ' wins, best ' + e.best + ', ' + e.strikes + ' strikes' + (e.side ? ', ' + e.side + ' side hustle' : '')) : [];
     await tg('sendMessage', { chat_id: chat.id, parse_mode: 'HTML', text: '<b>Degen Park Lanes leaderboard</b>\n' + (rows.join('\n') || 'No games yet. Type /bowl to start one.') });
   } else if (cmd === '/start' || cmd === '/help') {
-    const kb = APP_LINK ? { inline_keyboard: [[{ text: 'Enter the lounge', url: APP_LINK }]] } : undefined;
-    await tg('sendMessage', { chat_id: chat.id, text: 'Degen Vegas game hub. Add me to a group and type /bowl to open a bowling lane for 1 to 4 players. /lanes shows the group leaderboard.', reply_markup: kb });
+    const kb = APP_LINK ? { inline_keyboard: [[{ text: 'Open Degen Park Games', url: APP_LINK }]] } : undefined;
+    await tg('sendMessage', { chat_id: chat.id, text: 'Degen Park Games: bowling, Downhill and Go Kart. Add me to a group and type /bowl to open a bowling lane for 1 to 4 players. /lanes shows the group leaderboard.', reply_markup: kb });
   }
 }
 
@@ -1032,11 +1032,71 @@ async function ensureWebhook() {
   await tg('setMyCommands', { commands: [{ command: 'bowl', description: 'Open a bowling lane for this group' }, { command: 'lanes', description: 'Group leaderboard' }] });
 }
 
-const TYPES = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml' };
+const TYPES = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', mp3: 'audio/mpeg', woff2: 'font/woff2' };
 // the hub's game list; add a row here (and its files under public/) to drop in a new game
 const GAMES = [
-  { id: 'lanes', name: 'Degen Park Lanes', tag: 'Bowling \u00b7 1 to 4 players \u00b7 live in your group', path: '/lanes/', live: true },
+  { id: 'lanes', name: 'Degen Park Lanes', path: '/lanes/', live: true },
+  { id: 'downhill', name: 'Degen Park Downhill', path: '/games/downhill/', live: true },
+  { id: 'kart', name: 'Degen Park Go Kart', path: '/games/kart/', live: true },
 ];
+// ---- Degen Park Games: Downhill and Go Kart online boards ------------------------------
+// Downhill: POST /api/downhill/score {board, score, dist, rider, name, time, initData}, GET /api/downhill/top?board=
+// Go Kart:  POST /api/kart/time {board, ms, driver, name, initData},                 GET /api/kart/top?board=
+// One best entry per player per board, top 50 kept. Only players signed in through Telegram count
+// (or anyone with ALLOW_GUEST=1, for testing in a browser).
+const BOARD_KEEP = 50;
+const BOARD_RX = /^[a-z0-9-]{1,40}$/;
+const boardLocks = new Map();
+function boardLocked(key, fn) {
+  const prev = boardLocks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  boardLocks.set(key, next.catch(() => {}));
+  return next;
+}
+const cleanName = s => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
+const cleanSlug = s => { const v = String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24); return ROSTER_SLUGS.size && !ROSTER_SLUGS.has(v) ? '' : v; };
+const int = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+const BOARD_GAMES = {
+  downhill: { post: 'score', better: (a, b) => a.score > b.score, sort: (a, b) => b.score - a.score || a.at - b.at,
+    entry(b) { const score = int(b.score, 0, 1e8), dist = int(b.dist, 0, 1e7); if (score === null || dist === null) return null;
+      return { score, dist, time: int(b.time, 0, 86400) || 0, rider: cleanSlug(b.rider) }; },
+    row: e => ({ name: e.name, rider: e.rider, score: e.score, dist: e.dist, time: e.time }) },
+  kart: { post: 'time', better: (a, b) => a.ms < b.ms, sort: (a, b) => a.ms - b.ms || a.at - b.at,
+    entry(b) { const ms = int(b.ms, 1000, 1e9); if (ms === null) return null; return { ms, driver: cleanSlug(b.driver) }; },
+    row: e => ({ name: e.name, driver: e.driver, ms: e.ms }) },
+};
+async function boardsApi(req, path) {
+  const [, , game, op] = path.split('/');
+  const G = BOARD_GAMES[game]; if (!G) return err('Unknown', 404);
+  const url = new URL(req.url);
+  if (op === 'top' && req.method === 'GET') {
+    const board = url.searchParams.get('board') || ''; if (!BOARD_RX.test(board)) return json({ ok: false, why: 'board', rows: [] }, 400);
+    const list = (await store.getJSON('boards/' + game + '/' + board + '.json')) || [];
+    return json({ ok: true, rows: list.map(G.row) });
+  }
+  if (op === G.post && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const board = String(b.board || ''); if (!BOARD_RX.test(board)) return json({ ok: false, why: 'board' }, 400);
+    let u = checkInitData(b.initData);
+    if (!u && GUEST && cleanName(b.name)) u = { id: 'guest-' + cleanName(b.name).toLowerCase(), name: cleanName(b.name) };
+    if (!u) return json({ ok: false, why: 'auth' }, 401);
+    const e = G.entry(b); if (!e) return json({ ok: false, why: 'bad' }, 400);
+    e.uid = u.id; e.name = cleanName(b.name) || cleanName(u.name) || 'Degen'; e.at = Date.now();
+    const key = 'boards/' + game + '/' + board + '.json';
+    return json(await boardLocked(key, async () => {
+      const list = (await store.getJSON(key)) || [];
+      const i = list.findIndex(x => x.uid === e.uid);
+      if (i >= 0 && !G.better(e, list[i])) { list[i].name = e.name; await store.putJSON(key, list); return { ok: true, best: false, rank: i + 1 }; }
+      if (i >= 0) list.splice(i, 1);
+      list.push(e); list.sort(G.sort); list.length = Math.min(list.length, BOARD_KEEP);
+      await store.putJSON(key, list);
+      const rank = list.indexOf(e) + 1;
+      return { ok: true, best: true, rank: rank || null };
+    }));
+  }
+  return err('Unknown', 404);
+}
+
 Bun.serve({
   port: Number(env.PORT || 3000),
   async fetch(req) {
@@ -1061,6 +1121,7 @@ Bun.serve({
       }
       if (path === '/api/games') return json({ games: GAMES });
       if (path.startsWith('/api/lanes/')) return await api(req, path);
+      if (path.startsWith('/api/downhill/') || path.startsWith('/api/kart/')) return await boardsApi(req, path);
       let key = path.replace(/^\/+/, '');
       if (key === '' || key.endsWith('/')) key += 'index.html';
       if (key === 'lanes') return Response.redirect('/lanes/' + url.search, 302);

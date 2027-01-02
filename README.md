@@ -1,17 +1,19 @@
-# Degen Vegas Hub
+# Degen Park Games
 
-Telegram Mini App game hub. The Degen Vegas lounge doors open onto a game floor; Degen Park Lanes (online bowling, 1 to 4 players) is the first game. The Lounge (group pot, wallet, donations) is a preview only: no real money, no contract calls.
+Telegram Mini App game hub: one menu that opens Degen Park Lanes (bowling, 1 to 4 players, one phone or the whole group online), Degen Park Downhill and Degen Park Go Kart. Play chips only: no real money, no wallet.
 
-- `server.js`: one Bun server. Serves `public/`, runs the bowling games (the server rolls every ball), the Telegram bot webhook (`/bowl`, `/lanes`) and the group leaderboard.
-- `public/`: the hub (`index.html`, `app.js`, `styles.css`, `onchain.js`, `assets/`) and the bowling game (`lanes/`).
-- Built from `/mnt/project-files/degen-park-bowling` with `python3 build-online.py` (source lives there, not here).
+- `server.js`: one Bun server. Serves `public/`, runs the online bowling games (the server rolls every ball), the Telegram bot webhook (`/bowl`, `/lanes`), the bowling group leaderboard, and the Downhill and Go Kart online boards.
+- `public/index.html`: the Degen Park Games menu. `public/lanes/`: bowling. `public/games/downhill/`, `public/games/kart/`: the other two.
+- Built by `degen-park-games/online/build.py` from the bowling repo plus the hub folder (sources live in Claude's project folder, not here).
 
 ## Railway variables
 - `BOT_TOKEN`: from BotFather. Set it yourself in the Railway dashboard; never paste it in a chat.
-- `APP_LINK`: the Mini App link from BotFather, like `https://t.me/YourBot/hub`.
+- `APP_LINK`: the Mini App link from BotFather, like `https://t.me/YourBot/games`.
 - `PUBLIC_URL`: this service's https address. `WEBHOOK_SECRET`, `ADMIN_SECRET`: random strings.
-- `S3_*`: the `hub-files` bucket (game saves and leaderboards), set as Railway references.
-- `ALLOW_GUEST=1` lets a browser play with `?guest=Name` (testing only; turn off for real use).
+- `S3_*`: the `hub-files` bucket (game saves and boards), set as Railway references. Without it, saves go to `STORE_DIR` (default `./store`), which is wiped on every deploy.
+- `ALLOW_GUEST=1` lets a browser play and post scores without Telegram (testing only; turn off for real use).
 
-## Adding a game
-Add a row to `GAMES` in `server.js` and its files under `public/<id>/`. The game floor lists it automatically.
+## Online boards
+- Downhill: `POST /api/downhill/score`, `GET /api/downhill/top?board=all` (or `daily-YYYY-MM-DD`).
+- Go Kart: `POST /api/kart/time`, `GET /api/kart/top?board=race-<track>` (also `lap-<track>`, `daily-<date>`).
+- One best entry per Telegram player per board, top 50 kept. Scores are checked for range only, so a determined cheater could post a fake score.

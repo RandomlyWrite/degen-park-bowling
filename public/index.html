@@ -1,109 +1,157 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#090807" />
-    <meta name="description" content="Degen Vegas game hub: pick a table, play with your group." />
-    <meta name="telegram-auth-endpoint" content="/api/telegram/auth" />
-    <meta name="wallet-connect-url" content="" />
-    <meta name="pot-contract-address" content="" />
-    <meta name="pot-chain-id" content="" />
-    <meta name="pot-rpc-url" content="" />
-    <link rel="preload" as="image" href="./assets/entry-art.jpg" fetchpriority="high" />
-    <title>Degen Vegas</title>
-    <link rel="stylesheet" href="./styles.css" />
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script>
-      // A game link from a group (startapp=lanes_ABC123) goes straight to that table, once per session.
-      (function () { try {
-        var w = window.Telegram && Telegram.WebApp, sp = (w && w.initDataUnsafe && w.initDataUnsafe.start_param) || '';
-        if (sp.indexOf('lanes_') === 0 && sessionStorage.getItem('dv_sp') !== sp) { sessionStorage.setItem('dv_sp', sp); location.replace('/lanes/?g=' + encodeURIComponent(sp.slice(6))); }
-      } catch (e) {} })();
-    </script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main-content">Skip to content</a>
-    <div class="app-shell" id="app-shell">
-      <div class="grain" aria-hidden="true"></div>
-      <main id="main-content" class="app-main">
-        <section class="screen screen--entry" id="entry-screen" aria-labelledby="entry-title">
-          <div class="artboard artboard--entry" id="entry-stage">
-            <img src="./assets/entry-art.jpg" alt="Degen Vegas entry screen showing a smoky casino doorway and the Enter the Lounge button." />
-            <div class="sr-only">
-              <h1 id="entry-title">Degen Vegas</h1>
-              <p>High stakes. Low standards.</p>
-              <p>A community pot for rains, airdrops, roll hunts, and sponsored nights.</p>
-              <p id="telegram-session-copy">Standalone browser preview.</p>
-            </div>
-            <button id="enter-lounge" class="art-hotspot art-hotspot--entry" type="button"><span>Enter the lounge</span></button>
-          </div>
-        </section>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Degen Park Games</title>
+<meta name="claude:search" content="A game menu for Degen Park Games, a Telegram Mini App that gathers three arcade games starring the Degen Park cast: a bowling alley, a downhill board run and a go-kart cup. Cut construction paper characters under neon signs on a dark night ground, with one big ticket per game to tap and play. Play chips only, no real money. An arcade hub or game launcher.">
+<meta name="theme-color" content="#0b0a10">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One+SC&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b0a10;--paper:#16131c;--paper2:#221d2b;--ink:#f4f1ea;--muted:#bdb6c8;--pink:#ff4fa3;--teal:#5ff3e0;--gold:#ffd23f;--red:#e23b3b;--lime:#39ff88}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;
+  padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:var(--grain);opacity:.09;mix-blend-mode:overlay;z-index:50}
+main{width:min(620px,100%);margin:0 auto;display:grid;gap:16px}
+h1,h2,b.t{font-family:"Bowlby One SC",Impact,sans-serif;font-weight:400}
+a{color:var(--teal)}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
 
-        <section class="screen screen--floor" id="floor-screen" aria-labelledby="floor-title" hidden>
-          <div class="floor">
-            <header class="floor-head">
-              <p class="eyebrow">Degen Vegas</p>
-              <h2 id="floor-title">The Game Floor</h2>
-              <p class="floor-who" id="floor-who">Pick a table. The house is watching.</p>
-            </header>
-            <div class="floor-rule" aria-hidden="true"></div>
-            <div class="floor-list" id="floor-list"></div>
-            <p class="floor-note">Playing with your group? Type <b>/bowl</b> in the chat and everyone joins from their own phone.</p>
-          </div>
-        </section>
+/* top */
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.hi{margin:0;color:var(--muted);font-size:14px}
+.chips{font:400 16px "Bowlby One SC",Impact,sans-serif;color:var(--gold);background:#0d0b10;padding:5px 12px;box-shadow:3px 3px 0 rgba(0,0,0,.55);transform:rotate(1.2deg);white-space:nowrap}
 
-        <section class="screen screen--dashboard" id="dashboard-screen" aria-labelledby="dashboard-title" hidden>
-          <div class="lounge-bar"><button type="button" id="back-to-floor">&lsaquo; Game floor</button><span>The Lounge &middot; preview</span></div>
-          <div class="artboard artboard--dashboard" id="dashboard-stage">
-            <img src="./assets/lounge-art.jpg" loading="lazy" alt="The Lounge dashboard showing wallet connection, group pot balance, contribution history, reward eligibility, and sponsored event progress." />
-            <div class="sr-only">
-              <h2 id="dashboard-title">The lounge</h2>
-              <p id="telegram-user-copy">Telegram session not detected.</p>
-              <p>Wallet connection: not connected.</p>
-              <p>Group pot: 4,280 dollars and 60 cents. 68 percent to a 6,250 dollar sponsored event goal.</p>
-              <h3>Your stats</h3>
-              <p>Donated: 186 dollars and 40 cents. Received: 92 dollars and 15 cents.</p>
-              <h3>Donation history</h3>
-              <ul><li>Today: 0.045 ETH</li><li>October 28: 0.020 ETH</li><li>October 21: 0.015 ETH</li></ul>
-              <h3>Reward eligibility</h3>
-              <p>Eligible for the next rain. Contribution window: 3 days and 8 hours. Qualifying contribution: 45 dollars or more. Rewards include rains, airdrops, and roll hunts.</p>
-              <h3>Next sponsored event</h3>
-              <p>2,000 dollar goal. 640 dollars to go.</p>
-            </div>
-            <button id="back-to-entry" class="art-hotspot art-hotspot--back" type="button"><span>Back to entry screen</span></button>
-            <button id="connect-wallet" class="art-hotspot art-hotspot--wallet" type="button"><span>Connect wallet</span></button>
-            <span class="wallet-live-status" id="wallet-live-status" aria-live="polite">Not connected</span>
-            <button id="view-history" class="art-hotspot art-hotspot--history" type="button"><span>View all contributions</span></button>
-            <button id="view-event" class="art-hotspot art-hotspot--event" type="button"><span>View sponsored event details</span></button>
-            <button id="donate-button" class="art-hotspot art-hotspot--donate" type="button"><span>Donate to the pot</span></button>
-          </div>
-          <div class="status-region" id="status-region" role="status" aria-live="polite"></div>
-        </section>
-      </main>
-      <div class="transition-smoke" id="transition-smoke" aria-hidden="true"></div>
-      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+/* poster */
+.poster{position:relative;height:clamp(300px,82vw,400px);overflow:hidden;background:
+  radial-gradient(ellipse 70% 55% at 50% 30%,rgba(255,79,163,.28),transparent 70%),
+  radial-gradient(ellipse 60% 40% at 80% 85%,rgba(95,243,224,.18),transparent 70%),
+  linear-gradient(#120f1a,#07060b);box-shadow:6px 7px 0 rgba(0,0,0,.6);transform:rotate(-.5deg)}
+.poster::before{content:"";position:absolute;left:-5%;right:-5%;bottom:0;height:34%;background:#1d1826;clip-path:polygon(0 30%,8% 18%,19% 26%,31% 10%,44% 22%,57% 8%,70% 24%,83% 12%,100% 28%,100% 100%,0 100%);box-shadow:inset 0 0 0 999px rgba(0,0,0,.1)}
+.stars i{position:absolute;width:3px;height:3px;background:#fff;border-radius:50%;opacity:.55}
+.sign{position:absolute;left:0;right:0;top:9%;text-align:center;line-height:1;z-index:2}
+.sign h1{margin:0;font-size:clamp(34px,11vw,60px);letter-spacing:.01em}
+.sign h1 span{display:inline-block;padding:.04em .14em .02em;margin:.04em;box-shadow:4px 5px 0 rgba(0,0,0,.65)}
+.sign h1 span:nth-child(1){background:var(--ink);color:#0d0b10;transform:rotate(-3deg)}
+.sign h1 span:nth-child(2){background:var(--pink);color:#0d0b10;transform:rotate(2deg)}
+.sign .neon{display:block;margin-top:.35em;font:400 clamp(22px,7vw,36px)/1 "Bowlby One SC",Impact,sans-serif;color:#fff;
+  text-shadow:0 0 4px #fff,0 0 12px var(--teal),0 0 28px var(--teal),0 0 46px var(--teal);animation:buzz 6s infinite}
+.sign .open{display:inline-block;margin-top:12px;font:700 13px "Space Grotesk";color:#0d0b10;background:var(--gold);padding:3px 9px;transform:rotate(-2deg);box-shadow:3px 3px 0 #000}
+@keyframes buzz{0%,88%,93%,100%{opacity:1}90%{opacity:.35}91%{opacity:.9}92%{opacity:.4}}
+.crowd{position:absolute;left:0;right:0;bottom:0;height:52%;z-index:1}
+.crowd img{position:absolute;bottom:0;height:var(--h);left:var(--x);transform:translateX(-50%) rotate(var(--r));filter:drop-shadow(4px 5px 0 rgba(0,0,0,.7));user-select:none;-webkit-user-drag:none}
+
+/* tickets */
+.list{display:grid;gap:14px}
+.ticket{position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center;width:100%;text-align:left;color:var(--ink);
+  background:var(--paper);border:0;border-left:8px solid var(--c);padding:12px 14px 12px 10px;box-shadow:5px 6px 0 rgba(0,0,0,.6);transition:transform .1s,box-shadow .1s}
+.ticket:nth-child(1){transform:rotate(-.6deg)}.ticket:nth-child(2){transform:rotate(.5deg)}.ticket:nth-child(3){transform:rotate(-.3deg)}
+.ticket:active{transform:translate(2px,3px);box-shadow:2px 2px 0 rgba(0,0,0,.6)}
+.ticket::before{content:"";position:absolute;right:-7px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--bg)}
+.art{position:relative;height:108px;background:var(--scene);overflow:hidden;box-shadow:inset 0 0 0 2px rgba(0,0,0,.35)}
+.art img{position:absolute;left:50%;bottom:-2px;height:100px;transform:translateX(-50%) rotate(-4deg);filter:drop-shadow(3px 4px 0 rgba(0,0,0,.65))}
+.ticket b.t{display:block;font-size:clamp(21px,6vw,27px);line-height:1.05}
+.ticket .tag{display:inline-block;font:700 12px "Space Grotesk";color:#0d0b10;background:var(--c);padding:2px 7px;margin:5px 0 4px;transform:rotate(-1deg)}
+.ticket p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.4}
+.ticket .play{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font:400 15px "Bowlby One SC",Impact,sans-serif;color:#0d0b10;background:var(--c);padding:7px 14px;box-shadow:3px 3px 0 #000}
+.ticket.soon{opacity:.6}
+
+/* footer */
+.rules{background:var(--paper2);padding:12px 14px;box-shadow:4px 5px 0 rgba(0,0,0,.5);font-size:14px;color:var(--muted);transform:rotate(.3deg)}
+.rules b{color:var(--ink)}
+.rules p{margin:0 0 6px}.rules p:last-child{margin:0}
+.fine{text-align:center;font-size:13px;color:var(--muted);margin:2px 0 0}
+@media(prefers-reduced-motion:reduce){.sign .neon{animation:none}.ticket,.poster,.chips{transform:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <p class="hi" id="hi">Pick a game. The park never closes.</p>
+    <span class="chips" title="Play chips only">Play chips only</span>
+  </div>
+
+  <section class="poster" aria-label="Degen Park at night, the cast standing under a neon sign">
+    <div class="stars" id="stars" aria-hidden="true"></div>
+    <div class="sign">
+      <h1><span>Degen</span><span>Park</span></h1>
+      <span class="neon">Games</span>
+      <span class="open">Open late. Later than you should be.</span>
     </div>
+    <div class="crowd" id="crowd" aria-hidden="true"></div>
+  </section>
 
-    <dialog class="donation-dialog" id="donation-dialog" aria-labelledby="donation-title">
-      <div class="dialog-shell">
-        <button class="dialog-close" id="close-donation" type="button" aria-label="Close donation dialog">×</button>
-        <p class="eyebrow">Add to the house</p>
-        <h2 id="donation-title">Donate to the pot</h2>
-        <p class="dialog-copy">Choose an amount to preview how a contribution would be recorded.</p>
-        <div class="amount-options" role="group" aria-label="Donation amounts">
-          <button type="button" class="amount-option" data-amount="25">$25</button>
-          <button type="button" class="amount-option" data-amount="50">$50</button>
-          <button type="button" class="amount-option" data-amount="100">$100</button>
-        </div>
-        <label class="amount-label" for="custom-amount">Custom amount</label>
-        <div class="amount-input-wrap"><span>$</span><input id="custom-amount" type="number" min="1" inputmode="decimal" placeholder="0.00" /></div>
-        <button class="physical-button dialog-submit" id="confirm-donation" type="button"><span>Preview contribution</span><span class="button-arrow" aria-hidden="true">›</span></button>
-        <p class="dialog-note">No transaction will be sent from this prototype.</p>
-      </div>
-    </dialog>
+  <nav class="list" id="list" aria-label="Games"></nav>
 
-    <script src="./onchain.js" defer></script>
-    <script src="./app.js" defer></script>
-  </body>
+  <section class="rules" aria-label="House rules">
+    <p><b>House rules.</b> Every game here runs on play chips. No wallet, no deposits, no pot, no real money. Your chips and unlocks stay on this phone, one game at a time.</p>
+    <p><b>Leaving a game:</b> tap the paper tab on the left edge twice, or Telegram's Back button once it's in Telegram.</p>
+  </section>
+  <p class="fine" id="where">Preview build. Group play and online boards switch on when the bot is online.</p>
+</main>
+
+<script>
+{
+  // paper grain, made once, shared with the cards through a CSS variable
+  const c = document.createElement('canvas'); c.width = c.height = 120;
+  const g = c.getContext('2d'), d = g.createImageData(120, 120);
+  for (let i = 0; i < d.data.length; i += 4) { const v = 128 + (Math.random() - .5) * 120; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  document.documentElement.style.setProperty('--grain', 'url(' + c.toDataURL() + ')');
+
+  const art = s => 'lanes/assets/cutouts/' + s + '.webp';
+  const GAMES = [
+    { id: 'bowling', name: 'Degen Park Lanes', tag: '1 to 4 players, one phone or your whole group', c: '#ff4fa3', who: 'bender',
+      scene: 'repeating-linear-gradient(90deg,#5a3a22 0 9px,#6b4628 9px 18px),#5a3a22',
+      text: 'Two taps to bowl. The degens are the pins. Perks cost points, pride costs more.' },
+    { id: 'downhill', name: 'Degen Park Downhill', tag: 'Endless run, daily challenge', c: '#5ff3e0', who: 'spitfire',
+      scene: 'linear-gradient(160deg,#1b2340 0 38%,#e9e6f2 38% 100%)',
+      text: 'Tap to jump, hold to flip, grind the light wires. The mountain keeps the chips you drop.' },
+    { id: 'kart', name: 'Degen Park Go Kart', tag: '4 tracks, cup, battle, daily', c: '#ffd23f', who: 'kham',
+      scene: 'repeating-conic-gradient(#f4f1ea 0 25%,#0d0b10 0 50%) 0 0/18px 18px',
+      text: 'Hop, drift, boost. Roll paper dice for rugs and margin calls. Whale splash the leader.' }
+  ];
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const list = document.getElementById('list');
+  list.innerHTML = GAMES.map(x => `
+    <button class="ticket" type="button" data-g="${x.id}" style="--c:${x.c};--scene:${x.scene}" aria-label="Play ${esc(x.name)}">
+      <span class="art"><img src="${art(x.who)}" alt="" loading="lazy"></span>
+      <span><b class="t">${esc(x.name)}</b><span class="tag">${esc(x.tag)}</span><p>${esc(x.text)}</p><span class="play">Play &#9654;</span></span>
+    </button>`).join('');
+
+  const CROWD = [['luckylady', 8, 62, -6], ['corn', 22, 80, 4], ['starr', 37, 70, -3], ['kyro', 51, 88, 2], ['vibe', 65, 72, -4], ['cryptodiva', 79, 82, 5], ['klopp', 93, 64, -2]];
+  document.getElementById('crowd').innerHTML = CROWD.map(([s, x, h, r]) =>
+    `<img src="${art(s)}" alt="" style="--x:${x}%;--h:${h}%;--r:${r}deg">`).join('');
+  document.getElementById('stars').innerHTML = Array.from({ length: 26 }, (_, i) =>
+    `<i style="left:${(i * 37) % 100}%;top:${(i * 53) % 46}%;opacity:${.25 + (i % 5) * .12}"></i>`).join('');
+
+  const play = id => { location.href = id === 'bowling' ? 'lanes/' : 'games/' + id + '/index.html'; };
+  list.addEventListener('click', e => { const b = e.target.closest('.ticket'); if (b) { haptic(); play(b.dataset.g); } });
+
+  // Telegram: greet by first name, follow a game link (startapp=kart, downhill, bowling or lanes_ROOM) straight to that game
+  const tg = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData ? window.Telegram.WebApp : null;
+  function haptic() { try { tg && tg.HapticFeedback.impactOccurred('light'); } catch (e) {} }
+  if (tg) {
+    try { tg.ready(); tg.expand(); tg.setHeaderColor && tg.setHeaderColor('#0b0a10'); tg.setBackgroundColor && tg.setBackgroundColor('#0b0a10'); tg.BackButton && tg.BackButton.hide(); } catch (e) {}
+    const u = tg.initDataUnsafe && tg.initDataUnsafe.user;
+    if (u && u.first_name) document.getElementById('hi').textContent = 'Evening, ' + u.first_name + '. Pick your poison.';
+    document.getElementById('where').textContent = 'Opened in Telegram.';
+    const sp = (tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+    let seen = ''; try { seen = sessionStorage.getItem('dpg_sp') || ''; } catch (e) {}
+    if (sp && sp !== seen) {
+      try { sessionStorage.setItem('dpg_sp', sp); } catch (e) {}
+      if (sp.indexOf('lanes_') === 0) location.replace('lanes/?g=' + encodeURIComponent(sp.slice(6)));
+      else if (GAMES.some(x => x.id === sp)) play(sp);
+    }
+  }
+}
+</script>
+</body>
 </html>
